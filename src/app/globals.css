@@ -1,0 +1,217 @@
+@import "tailwindcss";
+
+/*
+  BZAAS design tokens. One dark theme, locked: a Final Fantasy menu is a lit window
+  on a night field, and a light variant would not be the same product. One accent
+  (gold) and one radius (zero) across every surface.
+*/
+@theme {
+  --color-night: #080a18;
+  --color-night-2: #0e1228;
+  --color-window: #16215a;
+  --color-window-2: #0a0f33;
+  --color-frame: #e8ecff;
+  --color-frame-mid: #5a6bb0;
+  --color-ink: #f2f4ff;
+  --color-ink-dim: #9aa4d8;
+  --color-gold: #f5c542;
+  --color-gold-deep: #a87d10;
+  --color-danger: #e0523f;
+
+  --color-wood: #35c47a;
+  --color-fire: #f04a35;
+  --color-earth: #f2b83f;
+  --color-metal: #aeb6f5;
+  --color-water: #2a74e6;
+
+  /* Press Start 2P is the brand mark only. Everything that has to be read fast
+     wears Plex Mono or Plex Sans Thai. */
+  --font-display: var(--font-press-start), ui-monospace, monospace;
+  --font-ui: var(--font-plex-mono), ui-monospace, SFMono-Regular, monospace;
+  --font-body: var(--font-plex-thai), ui-sans-serif, system-ui, sans-serif;
+}
+
+:root {
+  --el-wood: #35c47a;
+  --el-fire: #f04a35;
+  --el-earth: #f2b83f;
+  --el-metal: #aeb6f5;
+  --el-water: #2a74e6;
+  color-scheme: dark;
+}
+
+html,
+body {
+  background: var(--color-night);
+  color: var(--color-ink);
+}
+
+body {
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.65;
+  /* Faint scanline field so flat areas read as a CRT, not as empty div. */
+  background-image:
+    repeating-linear-gradient(
+      to bottom,
+      rgb(255 255 255 / 0.016) 0px,
+      rgb(255 255 255 / 0.016) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    radial-gradient(ellipse 120% 80% at 50% -10%, #182058 0%, transparent 62%);
+  background-attachment: fixed;
+}
+
+/* Pixel art must never be smoothed by the browser's scaler. */
+.pixel {
+  image-rendering: pixelated;
+}
+
+/*
+  The 9-slice window. Two hard rings and a top highlight reproduce the SNES menu
+  bevel without an image asset, and it stays crisp at any size.
+*/
+.win {
+  background: linear-gradient(180deg, var(--color-window) 0%, var(--color-window-2) 100%);
+  box-shadow:
+    0 0 0 2px var(--color-window-2),
+    0 0 0 4px var(--color-frame),
+    0 0 0 6px var(--color-night),
+    inset 0 2px 0 rgb(255 255 255 / 0.14),
+    inset 0 -2px 0 rgb(0 0 0 / 0.35);
+}
+
+.win-sunken {
+  background: linear-gradient(180deg, #060916 0%, #0b1130 100%);
+  box-shadow:
+    inset 0 0 0 2px #050813,
+    inset 0 2px 0 rgb(0 0 0 / 0.5),
+    inset 0 -1px 0 rgb(255 255 255 / 0.06);
+}
+
+/* Interactive tile: a raised chip that presses in on click. */
+.tile {
+  background: linear-gradient(180deg, #1d2a66 0%, #101740 100%);
+}
+
+.btn-pixel {
+  font-family: var(--font-ui);
+  letter-spacing: 0.06em;
+  background: linear-gradient(180deg, #2c3d86 0%, #16205a 100%);
+  color: var(--color-ink);
+  box-shadow:
+    0 0 0 2px #0a0f33,
+    0 0 0 4px var(--color-frame-mid),
+    inset 0 2px 0 rgb(255 255 255 / 0.18),
+    inset 0 -2px 0 rgb(0 0 0 / 0.4);
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), filter 120ms;
+}
+.btn-pixel:hover:not(:disabled) {
+  filter: brightness(1.18);
+}
+.btn-pixel:active:not(:disabled) {
+  transform: translateY(2px);
+  filter: brightness(0.94);
+}
+.btn-pixel:disabled {
+  filter: grayscale(0.7) brightness(0.6);
+  cursor: not-allowed;
+}
+
+.btn-gold {
+  background: linear-gradient(180deg, #ffd75e 0%, #c8931a 100%);
+  color: #1a1204;
+  box-shadow:
+    0 0 0 2px #4a3406,
+    0 0 0 4px var(--color-gold-deep),
+    inset 0 2px 0 rgb(255 255 255 / 0.55),
+    inset 0 -2px 0 rgb(0 0 0 / 0.28);
+}
+
+.field {
+  font-family: var(--font-ui);
+  background: #05070f;
+  color: var(--color-ink);
+  box-shadow:
+    inset 0 0 0 2px #0a0f2a,
+    0 0 0 2px var(--color-frame-mid);
+}
+.field:focus {
+  outline: none;
+  box-shadow:
+    inset 0 0 0 2px #0a0f2a,
+    0 0 0 2px var(--color-gold);
+}
+.field::placeholder {
+  /* 4.6:1 against #05070f */
+  color: #7d87b8;
+}
+
+/* Selection cursor. Blinking marks which row the keyboard/pointer is on. */
+@keyframes cursor-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0.25;
+  }
+}
+.cursor-mark {
+  animation: cursor-blink 900ms steps(1, end) infinite;
+}
+
+/* Two-frame idle bob. Signals a sprite is a live, draggable unit. */
+@keyframes idle-bob {
+  0%,
+  49% {
+    transform: translateY(0);
+  }
+  50%,
+  100% {
+    transform: translateY(-2px);
+  }
+}
+.idle {
+  animation: idle-bob 760ms steps(1, end) infinite;
+}
+
+@keyframes bar-fill {
+  from {
+    transform: scaleX(0);
+  }
+}
+.bar-fill {
+  transform-origin: left center;
+  animation: bar-fill 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes window-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.window-in {
+  animation: window-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cursor-mark,
+  .idle,
+  .bar-fill,
+  .window-in {
+    animation: none;
+  }
+  .btn-pixel {
+    transition: none;
+  }
+}
+
+/* Chunky scrollbars so scroll regions stay in the pixel language. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-frame-mid) #05070f;
+}

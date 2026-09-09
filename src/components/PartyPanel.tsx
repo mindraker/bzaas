@@ -1,0 +1,279 @@
+"use client";
+
+import { useState } from "react";
+import { Sparkle } from "@phosphor-icons/react";
+import { Window } from "./Window";
+import { RelationGraph, type GraphNode } from "./RelationGraph";
+import { ELEMENT_GLYPH, ELEMENT_HEX, ELEMENT_LABEL } from "@/lib/ui";
+import { WUXING } from "@/lib/bazi/tables";
+import type { PairCompat, PartyAnalysis } from "@/lib/bazi/relations";
+import type { Element } from "@/lib/bazi/types";
+
+export interface PartyBrief {
+  title: string;
+  verdict: string;
+  roles: { person: string; role: string; why: string }[];
+  synergy_notes: string[];
+  watch_outs: string[];
+  next_pick: string;
+}
+
+export interface PartyState {
+  members: GraphNode[];
+  analysis: PartyAnalysis;
+  pair_detail: Record<string, PairCompat>;
+  party_hash: string;
+}
+
+function scoreColor(score: number): string {
+  if (score >= 72) return "#35c47a";
+  if (score >= 55) return "#f2b83f";
+  return "#f04a35";
+}
+
+export function PartyPanel({ state, onLlmResult }: { state: PartyState | null; onLlmResult: () => void }) {
+  const [brief, setBrief] = useState<PartyBrief | null>(null);
+  const [briefHash, setBriefHash] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+
+  if (!state || state.members.length === 0) {
+    return (
+      <Window title="PARTY ANALYSIS">
+        <div className="grid min-h-[180px] place-items-center px-4 text-center">
+          <div>
+            <p className="m-0 font-[family-name:var(--font-ui)] text-[13px] text-ink-dim">
+              NO MEMBERS
+            </p>
+            <p className="m-0 mt-2 text-[15px] leading-relaxed text-ink-dim">
+              ลากตัวละครจาก ROSTER มาวางที่ PARTY แล้วระบบจะคำนวณความเข้ากันให้ทันที
+            </p>
+          </div>
+        </div>
+      </Window>
+    );
+  }
+
+  const { analysis, members, pair_detail } = state;
+  const stale = brief !== null && briefHash !== state.party_hash;
+
+  async function generateBrief() {
+    setLoading(true);
+    setNote(null);
+    try {
+      const res = await fetch("/api/brief", { method: "POST" });
+      const data = await res.json();
+      if (data.brief) {
+        setBrief(data.brief);
+        setBriefHash(state!.party_hash);
+        if (data.cached) setNote("ดึงจากแคช ไม่ได้เรียกโมเดลใหม่");
+      } else {
+        setNote("ยังต่อโมเดลไม่ได้ ส่วนคะแนนและกราฟด้านบนคำนวณเองอยู่แล้ว");
+      }
+      onLlmResult();
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <Window
+      title="PARTY ANALYSIS"
+      right={
+        <span className="font-[family-name:var(--font-ui)] text-[12px]" style={{ color: scoreColor(analysis.rating) }}>
+          {analysis.rating}/100
+        </span>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        {members.length === 1 ? (
+          <p className="m-0 text-[15px] leading-relaxed text-ink-dim">
+            มีสมาชิกคนเดียว เพิ่มอีกคนแล้วระบบจะเริ่มจับคู่ความสัมพันธ์ให้
+          </p>
+        ) : (
+          <>
+            <div className="win-sunken p-2">
+              <RelationGraph nodes={members} edges={analysis.pairs} />
+            </div>
+
+            <div className="win-sunken p-2">
+              <h3 className="m-0 mb-2 font-[family-name:var(--font-ui)] text-[12px] tracking-widest text-ink-dim">
+                PAIR SCORES
+              </h3>
+              <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+                {analysis.pairs.map((p) => {
+                  const a = members.find((m) => m.id === p.a)!;
+                  const b = members.find((m) => m.id === p.b)!;
+                  const detail = pair_detail[`${p.a}:${p.b}`];
+                  const clashes = detail?.interactions.filter((i) => i.kind === "clash").length ?? 0;
+                  const harmonies =
+                    detail?.interactions.filter((i) => i.kind !== "clash").length ?? 0;
+                  return (
+                    <li key={`${p.a}-${p.b}`} className="win px-2 py-1.5">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="truncate text-[14px]">
+                          <span style={{ color: ELEMENT_HEX[a.element] }}>{a.stem}</span> {a.name}
+                          <span className="text-ink-dim"> + </span>
+                          <span style={{ color: ELEMENT_HEX[b.element] }}>{b.stem}</span> {b.name}
+                        </span>
+                        <span
+                          className="shrink-0 font-[family-name:var(--font-ui)] text-[14px]"
+                          style={{ color: scoreColor(p.score) }}
+                        >
+                          {p.score}
+                        </span>
+                      </div>
+                      <p className="m-0 mt-1 text-[13px] leading-snug text-ink-dim">
+                        {detail?.headline}
+                      </p>
+                      <p className="m-0 mt-0.5 font-[family-name:var(--font-ui)] text-[11px] text-ink-dim">
+                        {harmonies} HARMONY · {clashes} CLASH
+                      </p>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          </>
+        )}
+
+        <div className="win-sunken p-2">
+          <h3 className="m-0 mb-2 font-[family-name:var(--font-ui)] text-[12px] tracking-widest text-ink-dim">
+            PARTY ELEMENTS
+          </h3>
+          <ul className="m-0 grid list-none grid-cols-5 gap-1.5 p-0">
+            {WUXING.map((el: Element) => {
+              const v = analysis.element_coverage[el];
+              return (
+                <li key={el} className="win px-1 py-1.5 text-center">
+                  <span className="block text-[17px] leading-none" style={{ color: ELEMENT_HEX[el] }}>
+                    {ELEMENT_GLYPH[el]}
+                  </span>
+                  <span className="mt-1 block font-[family-name:var(--font-ui)] text-[10px] text-ink-dim">
+                    {ELEMENT_LABEL[el]}
+                  </span>
+                  <span
+                    className="mt-0.5 block font-[family-name:var(--font-ui)] text-[14px]"
+                    style={{ color: v === 0 ? "#f04a35" : "#f2f4ff" }}
+                  >
+                    {v}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+
+        {(analysis.synergies.length > 0 || analysis.frictions.length > 0) && (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {analysis.synergies.length > 0 && (
+              <div className="win-sunken p-2">
+                <h3 className="m-0 mb-1.5 font-[family-name:var(--font-ui)] text-[12px] tracking-widest text-wood">
+                  SYNERGIES
+                </h3>
+                <ul className="m-0 list-none space-y-1.5 p-0">
+                  {analysis.synergies.map((s) => (
+                    <li key={s.key}>
+                      <p className="m-0 text-[14px] text-ink">{s.title}</p>
+                      <p className="m-0 text-[13px] leading-snug text-ink-dim">{s.detail}</p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {analysis.frictions.length > 0 && (
+              <div className="win-sunken p-2">
+                <h3 className="m-0 mb-1.5 font-[family-name:var(--font-ui)] text-[12px] tracking-widest text-fire">
+                  WATCH OUT
+                </h3>
+                <ul className="m-0 list-none space-y-1.5 p-0">
+                  {analysis.frictions.map((f) => (
+                    <li key={f.key}>
+                      <p className="m-0 text-[14px] text-ink">{f.title}</p>
+                      <p className="m-0 text-[13px] leading-snug text-ink-dim">{f.detail}</p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+
+        {members.length >= 2 && (
+          <div className="win-sunken flex flex-col gap-2 p-2">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="m-0 font-[family-name:var(--font-ui)] text-[12px] tracking-widest text-ink-dim">
+                TACTICAL BRIEF
+              </h3>
+              <button
+                onClick={generateBrief}
+                disabled={loading}
+                className="btn-pixel flex items-center gap-1.5 px-2 py-1.5 text-[12px]"
+              >
+                <Sparkle size={12} weight="fill" />
+                {loading ? "THINKING..." : brief ? "REGENERATE" : "GENERATE"}
+              </button>
+            </div>
+
+            {note ? <p className="m-0 text-[13px] text-gold">{note}</p> : null}
+            {stale ? (
+              <p className="m-0 text-[13px] text-gold">ปาร์ตี้เปลี่ยนไปแล้ว กด REGENERATE เพื่ออัปเดต</p>
+            ) : null}
+
+            {loading && !brief ? (
+              <div className="flex flex-col gap-2" aria-busy="true">
+                {[0, 1].map((i) => (
+                  <div key={i} className="win h-12 opacity-40" />
+                ))}
+              </div>
+            ) : brief ? (
+              <div className="flex flex-col gap-2">
+                <p className="m-0 font-[family-name:var(--font-ui)] text-[14px] text-gold">{brief.title}</p>
+                <p className="m-0 text-[15px] leading-relaxed">{brief.verdict}</p>
+                <ul className="m-0 list-none space-y-1.5 p-0">
+                  {brief.roles.map((r) => (
+                    <li key={r.person} className="win px-2 py-1.5">
+                      <p className="m-0 text-[14px]">
+                        <span className="text-gold">{r.role}</span>
+                        <span className="text-ink-dim"> · </span>
+                        {r.person}
+                      </p>
+                      <p className="m-0 mt-0.5 text-[13px] leading-snug text-ink-dim">{r.why}</p>
+                    </li>
+                  ))}
+                </ul>
+                {brief.synergy_notes.length > 0 && (
+                  <ul className="m-0 list-none space-y-1 p-0">
+                    {brief.synergy_notes.map((s) => (
+                      <li key={s} className="text-[14px] leading-relaxed">
+                        <span className="text-wood">+ </span>
+                        {s}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {brief.watch_outs.length > 0 && (
+                  <ul className="m-0 list-none space-y-1 p-0">
+                    {brief.watch_outs.map((w) => (
+                      <li key={w} className="text-[14px] leading-relaxed">
+                        <span className="text-fire">! </span>
+                        {w}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <p className="m-0 text-[14px] leading-relaxed text-ink-dim">
+                  ควรเติมต่อ: {brief.next_pick}
+                </p>
+              </div>
+            ) : (
+              <p className="m-0 text-[14px] leading-relaxed text-ink-dim">
+                คะแนนและกราฟข้างบนคำนวณเองทั้งหมด กดปุ่มนี้ถ้าอยากได้บรีฟแบบเล่าเป็นเรื่อง
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    </Window>
+  );
+}

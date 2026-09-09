@@ -1,0 +1,12 @@
+.next/
+node_modules/
+data/*.db*
+next-env.d.ts
+tsconfig.tsbuildinfo
+
+# Credentials. Never commit anything from here except the README.
+secrets/*
+!secrets/README.md
+.env
+.env.local
+.env.*.local

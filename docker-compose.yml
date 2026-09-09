@@ -1,0 +1,80 @@
+# BZAAS. The Anthropic credential is delivered as a Docker secret, never as an
+# environment variable.
+#
+#   printf '%s' 'sk-ant-...' > secrets/anthropic_api_key
+#   chmod 400 secrets/anthropic_api_key
+#   docker compose up --build
+#
+# Why a file and not `environment:`. An environment variable is readable by anyone
+# who can run `docker inspect`, by anything that can read /proc/<pid>/environ inside
+# the namespace, by `docker compose config`, and it is routinely captured by crash
+# reporters and log shippers. A secret is mounted as a tmpfs file at
+# /run/secrets/<name>, is not written to the image or to any layer, and does not
+# appear in container metadata.
+
+services:
+  bzaas:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: bzaas:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3579:3579"
+
+    secrets:
+      - anthropic_api_key
+
+    environment:
+      # Path to the mounted secret. The path is not sensitive; the file is.
+      ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
+
+      # Optional. Point at an internal gateway, an egress proxy, or a compatible
+      # relay. Leave unset for api.anthropic.com. This is configuration, not a
+      # credential, so it belongs here in plain sight.
+      # ANTHROPIC_BASE_URL: https://llm-gateway.internal/v1
+
+      # Model pinning without a rebuild.
+      BZAAS_MODEL_READING: claude-sonnet-5
+      BZAAS_MODEL_PARTY: claude-opus-5
+
+      BZAAS_DB: /data/bzaas.db
+      BZAAS_LLM_TIMEOUT_MS: "120000"
+      BZAAS_LLM_MAX_RETRIES: "2"
+      NODE_ENV: production
+
+    volumes:
+      - bzaas-data:/data
+
+    # The app writes only to /data. Everything else can be read-only.
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3579/api/status').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 4s
+      retries: 3
+      start_period: 10s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+secrets:
+  anthropic_api_key:
+    file: ./secrets/anthropic_api_key
+
+volumes:
+  bzaas-data:
