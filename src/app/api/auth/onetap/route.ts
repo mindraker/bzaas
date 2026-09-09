@@ -63,7 +63,7 @@ export async function POST(req: Request) {
   res.cookies.set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: secureCookies(),
+    secure: secureCookies(req),
     path: "/",
     expires: new Date(expiresAt),
   });

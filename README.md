@@ -50,6 +50,9 @@ docker compose up --build
 Node 24+ is required: the database uses the built-in `node:sqlite`, so there is no
 native module to compile and no server to install.
 
+Deploying to a server: **[docs/DEPLOY.md](docs/DEPLOY.md)** — including why sign-in
+silently fails over plain http, and how to put HTTPS in front.
+
 ```bash
 npm run build && npm run start   # production
 npm run typecheck

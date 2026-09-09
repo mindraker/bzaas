@@ -30,9 +30,58 @@ function hash(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-export function secureCookies(): boolean {
-  // A Secure cookie is dropped on plain http, which would break local development.
-  return process.env.NODE_ENV === "production" && process.env.BZAAS_INSECURE_COOKIES !== "1";
+let warnedInsecure = false;
+
+/**
+ * Whether the session cookie may carry `Secure`.
+ *
+ * A `Secure` cookie is silently discarded by the browser on a plain-http origin -
+ * no error, no warning, the Set-Cookie simply does nothing. Deciding this from
+ * NODE_ENV alone breaks every http deployment: sign-in appears to succeed and the
+ * user lands back on the login screen. So it is decided from the *scheme the user
+ * actually reached us on*, in descending order of trustworthiness:
+ *
+ *   1. BZAAS_BASE_URL, when set - the operator stating the public origin outright.
+ *   2. X-Forwarded-Proto - a TLS-terminating reverse proxy, where this process
+ *      legitimately sees http while the browser is on https.
+ *   3. The request's own scheme.
+ *
+ * localhost is exempt from the browser rule, which is why development never hit it.
+ */
+export function secureCookies(req?: Request): boolean {
+  if (process.env.BZAAS_INSECURE_COOKIES === "1") return false;
+
+  const scheme = effectiveScheme(req);
+  if (scheme === "https") return true;
+
+  if (process.env.NODE_ENV === "production" && !warnedInsecure) {
+    warnedInsecure = true;
+    console.warn(
+      "[bzaas] serving over http, so the session cookie is being set without Secure. " +
+        "Sign-in works, but the cookie travels in the clear - put this behind HTTPS " +
+        "for anything real. If TLS is terminated by a proxy, set BZAAS_BASE_URL to the " +
+        "https origin (or have the proxy send X-Forwarded-Proto) and this goes away.",
+    );
+  }
+  return false;
+}
+
+function effectiveScheme(req?: Request): "http" | "https" {
+  const configured = process.env.BZAAS_BASE_URL?.trim();
+  if (configured) return configured.startsWith("https://") ? "https" : "http";
+
+  if (req) {
+    // Only the first entry matters; a proxy chain appends to the right.
+    const forwarded = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+    if (forwarded === "https") return "https";
+    if (forwarded === "http") return "http";
+    try {
+      return new URL(req.url).protocol === "https:" ? "https" : "http";
+    } catch {
+      // Fall through.
+    }
+  }
+  return "http";
 }
 
 /* ------------------------------------------------------------------ oauth tx */

@@ -261,6 +261,20 @@ function LocalAuth({
         setErr(data.error ?? "เข้าสู่ระบบไม่สำเร็จ");
         return;
       }
+
+      // The server said yes, but that only means it *sent* a cookie. If the browser
+      // refused to keep it - a Secure cookie on a plain-http origin, cookies blocked
+      // for this site, a proxy stripping Set-Cookie - reloading here would land back
+      // on this screen with no explanation. Confirm the session exists first.
+      const me = await fetch("/api/me", { cache: "no-store" }).then((r) => r.json());
+      if (!me.user) {
+        setErr(
+          window.location.protocol === "http:"
+            ? "เข้าสู่ระบบสำเร็จ แต่เบราว์เซอร์ไม่เก็บคุกกี้เซสชัน เพราะหน้านี้เปิดผ่าน http ให้ตั้งค่า HTTPS หรือดู docs/DEPLOY.md"
+            : "เข้าสู่ระบบสำเร็จ แต่เบราว์เซอร์ไม่เก็บคุกกี้เซสชัน ลองเปิดใช้คุกกี้สำหรับเว็บนี้แล้วลองใหม่",
+        );
+        return;
+      }
       onSignedIn();
     } catch {
       setErr("ติดต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง");

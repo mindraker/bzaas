@@ -29,7 +29,7 @@ export async function GET(req: Request) {
   res.cookies.set(TX_COOKIE, txId, {
     httpOnly: true,
     sameSite: "lax",
-    secure: secureCookies(),
+    secure: secureCookies(req),
     path: "/",
     maxAge: 600,
   });
