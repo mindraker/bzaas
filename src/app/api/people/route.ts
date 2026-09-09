@@ -1,13 +1,20 @@
 import { NextResponse } from "next/server";
-import { createPerson, listPeople } from "@/lib/db/repo";
+import { createPerson, listPeople, publicPerson } from "@/lib/db/repo";
+import { isDenied, requireUser } from "@/lib/auth/guard";
 
 export const dynamic = "force-dynamic";
 
+/** The roster is shared, so this is the same list for every signed-in user. */
 export async function GET() {
-  return NextResponse.json({ people: listPeople() });
+  const auth = await requireUser();
+  if (isDenied(auth)) return auth.response;
+  return NextResponse.json({ people: listPeople().map(publicPerson), me: auth.user.id });
 }
 
 export async function POST(req: Request) {
+  const auth = await requireUser();
+  if (isDenied(auth)) return auth.response;
+
   const body = (await req.json()) as {
     name?: string;
     birth_date?: string;
@@ -28,8 +35,14 @@ export async function POST(req: Request) {
   }
 
   try {
-    const person = createPerson({ name: name || "ไร้นาม", birth_date, birth_time, gender });
-    return NextResponse.json({ person }, { status: 201 });
+    const person = createPerson({
+      name: name || "ไร้นาม",
+      birth_date,
+      birth_time,
+      gender,
+      created_by: auth.user.id,
+    });
+    return NextResponse.json({ person: publicPerson(person) }, { status: 201 });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 400 });
   }

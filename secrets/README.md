@@ -3,10 +3,24 @@
 Files here are mounted into the container by `docker compose` as Docker secrets.
 **Nothing in this directory is committed**; see the repository `.gitignore`.
 
+Create the files first — Compose bind-mounts them from the host and will not start
+if a path is missing, even for a credential you do not have yet:
+
 ```bash
-printf '%s' 'sk-ant-...' > secrets/anthropic_api_key   # no trailing newline needed
-chmod 400 secrets/anthropic_api_key
+npm run init:secrets
 ```
+
+Then fill them in:
+
+```bash
+printf '%s' 'sk-ant-...'  > secrets/anthropic_api_key    # no trailing newline needed
+printf '%s' 'GOCSPX-...'  > secrets/google_client_secret # Google OAuth client secret
+chmod 400 secrets/anthropic_api_key secrets/google_client_secret
+```
+
+The Google **client ID** is not a secret and does not belong here - it ships to the
+browser in the consent URL. It goes in `GOOGLE_CLIENT_ID` as ordinary configuration.
+See `docs/AUTH.md`.
 
 `printf` rather than `echo` keeps the value out of most shells' history expansion and
 adds no trailing newline. The app trims whitespace either way.

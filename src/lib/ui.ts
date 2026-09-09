@@ -1,18 +1,23 @@
 import type { Chart, Element } from "./bazi/types";
 
-export type Zone = "vault" | "roster" | "party";
+/** The chart minus `input`, which carries the birth date and time. */
+export type PublicChart = Omit<Chart, "input">;
+
+/** The two places a card can be dropped. A person always lives in the roster;
+ *  party membership is a separate, many-to-many relation. */
+export type Zone = "roster" | "party";
 
 export interface PersonView {
   id: string;
   name: string;
-  birth_date: string;
-  birth_time: string;
   gender: "male" | "female";
-  zone: Zone;
   position: number;
   chart_hash: string;
-  chart: Chart;
+  chart: PublicChart;
   created_at: number;
+  /** Who added this character to the shared roster. */
+  created_by: string | null;
+  created_by_name: string | null;
 }
 
 /** The five-element glyph. Every colored element mark carries it, so identity is
@@ -51,9 +56,17 @@ export const STAT_AXES = [
 ] as const;
 
 export const ZONE_TITLE: Record<Zone, string> = {
-  vault: "VAULT",
   roster: "ROSTER",
   party: "PARTY",
 };
+
+export interface PartyView {
+  id: string;
+  name: string;
+  position: number;
+  created_at: number;
+  updated_at: number;
+  member_ids: string[];
+}
 
 export const PARTY_LIMIT = 6;

@@ -4,7 +4,7 @@ import { computeChart } from "../bazi/engine";
 import { computePairCompat, analyzeParty, type PairCompat, type PartyAnalysis } from "../bazi/relations";
 import type { Chart, PersonInput } from "../bazi/types";
 
-export type Zone = "vault" | "roster" | "party";
+export const PARTY_LIMIT = 6;
 
 export interface PersonRow {
   id: string;
@@ -12,11 +12,51 @@ export interface PersonRow {
   birth_date: string;
   birth_time: string;
   gender: "male" | "female";
-  zone: Zone;
   position: number;
   chart_hash: string;
   chart: Chart;
   created_at: number;
+  /** Who added this character. The roster is shared, so this is attribution and it
+   *  is what decides who may delete the row. */
+  created_by: string | null;
+  created_by_name: string | null;
+}
+
+/**
+ * A person as the browser is allowed to see them.
+ *
+ * Birth date and time are deliberately absent, and so is `chart.input`, which
+ * carries the same values in another shape. The roster is shared between every
+ * signed-in user, so anything sent here is readable by all of them - hiding the
+ * fields in the markup while still shipping them in the JSON would only be
+ * cosmetic. Nothing in the client needs them: the chart was already computed
+ * server-side, and every recompute reads the stored row, never this projection.
+ */
+export type PublicChart = Omit<Chart, "input">;
+
+export interface PublicPerson extends Omit<PersonRow, "birth_date" | "birth_time" | "chart"> {
+  chart: PublicChart;
+}
+
+export function publicPerson(p: PersonRow): PublicPerson {
+  const { birth_date, birth_time, chart, ...rest } = p;
+  void birth_date;
+  void birth_time;
+  const { input, ...publicChart } = chart;
+  void input;
+  return { ...rest, chart: publicChart };
+}
+
+export interface PartyRow {
+  id: string;
+  name: string;
+  /** Owner. Parties are private: only this user reads or writes them. */
+  user_id: string | null;
+  position: number;
+  created_at: number;
+  updated_at: number;
+  /** Ordered member ids. The full person rows are fetched only when analysing. */
+  member_ids: string[];
 }
 
 interface RawRow {
@@ -32,9 +72,15 @@ interface RawRow {
   created_at: number;
   engine_version: number;
   computed_year: number;
+  created_by: string | null;
+  created_by_name: string | null;
 }
 
-const SELECT_COLS = `id,name,birth_date,birth_time,gender,zone,position,chart_hash,chart_json,created_at,engine_version,computed_year`;
+const PERSON_COLS = `id,name,birth_date,birth_time,gender,zone,position,chart_hash,chart_json,created_at,engine_version,computed_year,created_by`;
+
+/** Person columns plus the adder's display name, which the roster card shows. */
+const SELECT_COLS = `${PERSON_COLS.split(",").map((c) => `p.${c}`).join(",")}, u.name AS created_by_name`;
+const PEOPLE_FROM = `people p LEFT JOIN users u ON u.id = p.created_by`;
 
 /**
  * A stored chart is stale when the engine changed shape, or when the calendar year
@@ -75,11 +121,12 @@ function hydrate(raw: RawRow): PersonRow {
     birth_date: r.birth_date,
     birth_time: r.birth_time,
     gender: r.gender as "male" | "female",
-    zone: r.zone as Zone,
     position: r.position,
     chart_hash: r.chart_hash,
     chart: JSON.parse(r.chart_json) as Chart,
     created_at: r.created_at,
+    created_by: r.created_by,
+    created_by_name: r.created_by_name,
   };
 }
 
@@ -96,16 +143,17 @@ export function chartHash(input: Omit<PersonInput, "id" | "name">): string {
     .slice(0, 32);
 }
 
+/** The roster is shared: every signed-in user sees every character. */
 export function listPeople(): PersonRow[] {
   const rows = db()
-    .prepare(`SELECT ${SELECT_COLS} FROM people ORDER BY zone, position, created_at`)
+    .prepare(`SELECT ${SELECT_COLS} FROM ${PEOPLE_FROM} ORDER BY p.position, p.created_at`)
     .all() as unknown as RawRow[];
   return rows.map(hydrate);
 }
 
 export function getPerson(id: string): PersonRow | null {
   const row = db()
-    .prepare(`SELECT ${SELECT_COLS} FROM people WHERE id = ?`)
+    .prepare(`SELECT ${SELECT_COLS} FROM ${PEOPLE_FROM} WHERE p.id = ?`)
     .get(id) as unknown as RawRow | undefined;
   return row ? hydrate(row) : null;
 }
@@ -115,19 +163,20 @@ export function createPerson(input: {
   birth_date: string;
   birth_time: string;
   gender: "male" | "female";
+  created_by: string;
 }): PersonRow {
   const id = randomUUID();
   // The chart is computed exactly once, here, and then only ever read back.
   const chart = computeChart({ id, ...input });
   const hash = chartHash(input);
-  const maxPos = (db().prepare(`SELECT COALESCE(MAX(position),-1) AS p FROM people WHERE zone='vault'`).get() as
+  const maxPos = (db().prepare(`SELECT COALESCE(MAX(position),-1) AS p FROM people`).get() as
     | { p: number }
     | undefined)?.p ?? -1;
 
   db()
     .prepare(
-      `INSERT INTO people (id,name,birth_date,birth_time,gender,chart_json,chart_hash,zone,position,created_at,engine_version,computed_year)
-       VALUES (?,?,?,?,?,?,?,'vault',?,?,?,?)`,
+      `INSERT INTO people (id,name,birth_date,birth_time,gender,chart_json,chart_hash,zone,position,created_at,engine_version,computed_year,created_by)
+       VALUES (?,?,?,?,?,?,?,'roster',?,?,?,?,?)`,
     )
     .run(
       id,
@@ -141,31 +190,158 @@ export function createPerson(input: {
       now(),
       ENGINE_VERSION,
       new Date().getFullYear(),
+      input.created_by,
     );
 
   return getPerson(id)!;
 }
 
-export function deletePerson(id: string): void {
+/**
+ * The roster is shared, so removing a character pulls them out of every party they
+ * are in, including other users'. Only the account that added them may do it.
+ */
+export function deletePerson(id: string, userId: string): "deleted" | "not_owner" | "missing" {
+  const row = db().prepare(`SELECT created_by FROM people WHERE id = ?`).get(id) as unknown as
+    | { created_by: string | null }
+    | undefined;
+  if (!row) return "missing";
+  if (row.created_by !== userId) return "not_owner";
   db().prepare(`DELETE FROM people WHERE id = ?`).run(id);
+  return "deleted";
 }
 
-export function movePerson(id: string, zone: Zone, position: number): void {
-  db().prepare(`UPDATE people SET zone = ?, position = ? WHERE id = ?`).run(zone, position, id);
+/** How many parties hold this character, and how many of those are someone else's. */
+export function personImpact(id: string, userId: string): { parties: number; others: number } {
+  const r = db()
+    .prepare(
+      `SELECT COUNT(*) AS parties,
+              COALESCE(SUM(CASE WHEN pt.user_id <> ? THEN 1 ELSE 0 END), 0) AS others
+         FROM party_members m JOIN parties pt ON pt.id = m.party_id
+        WHERE m.person_id = ?`,
+    )
+    .get(userId, id) as unknown as { parties: number; others: number };
+  return r;
 }
 
-/** Applies a whole drag result in one transaction so the board never renders half-moved. */
-export function reorder(moves: { id: string; zone: Zone; position: number }[]): void {
+/** Applies a whole roster reorder in one transaction so it never renders half-moved. */
+export function reorderRoster(moves: { id: string; position: number }[]): void {
   const conn = db();
-  const stmt = conn.prepare(`UPDATE people SET zone = ?, position = ? WHERE id = ?`);
+  const stmt = conn.prepare(`UPDATE people SET position = ? WHERE id = ?`);
   conn.exec("BEGIN");
   try {
-    for (const m of moves) stmt.run(m.zone, m.position, m.id);
+    for (const m of moves) stmt.run(m.position, m.id);
     conn.exec("COMMIT");
   } catch (e) {
     conn.exec("ROLLBACK");
     throw e;
   }
+}
+
+/* ------------------------------------------------------------------ parties */
+
+/**
+ * Parties are private. Every read is scoped to one owner, so a party is never
+ * visible to another account even by guessing its id - see `getParty`, which takes
+ * the same owner argument rather than trusting the caller to filter afterwards.
+ */
+export function listParties(userId: string): PartyRow[] {
+  const parties = db()
+    .prepare(
+      `SELECT id,name,user_id,position,created_at,updated_at FROM parties
+        WHERE user_id = ? ORDER BY position, created_at`,
+    )
+    .all(userId) as unknown as Omit<PartyRow, "member_ids">[];
+  if (parties.length === 0) return [];
+
+  // One pass over the join table rather than a query per party: the whole board
+  // is drawn from this, and it is fetched on every mutation.
+  const links = db()
+    .prepare(
+      `SELECT m.party_id, m.person_id FROM party_members m
+         JOIN parties pt ON pt.id = m.party_id
+        WHERE pt.user_id = ? ORDER BY m.party_id, m.position`,
+    )
+    .all(userId) as unknown as { party_id: string; person_id: string }[];
+
+  const byParty = new Map<string, string[]>();
+  for (const l of links) {
+    const list = byParty.get(l.party_id);
+    if (list) list.push(l.person_id);
+    else byParty.set(l.party_id, [l.person_id]);
+  }
+  return parties.map((p) => ({ ...p, member_ids: byParty.get(p.id) ?? [] }));
+}
+
+/** Returns null both when the party does not exist and when it belongs to someone
+ *  else, so a caller cannot tell those two cases apart. */
+export function getParty(id: string, userId: string): PartyRow | null {
+  return listParties(userId).find((p) => p.id === id) ?? null;
+}
+
+export function createParty(name: string, userId: string): PartyRow {
+  const id = randomUUID();
+  const ts = now();
+  const maxPos = (db()
+    .prepare(`SELECT COALESCE(MAX(position),-1) AS p FROM parties WHERE user_id = ?`)
+    .get(userId) as { p: number } | undefined)?.p ?? -1;
+  db()
+    .prepare(`INSERT INTO parties (id,name,user_id,position,created_at,updated_at) VALUES (?,?,?,?,?,?)`)
+    .run(id, name, userId, maxPos + 1, ts, ts);
+  return { id, name, user_id: userId, position: maxPos + 1, created_at: ts, updated_at: ts, member_ids: [] };
+}
+
+// Every mutation carries the owner in its WHERE clause. Checking ownership first and
+// then writing unconditionally would leave a window between the two.
+export function renameParty(id: string, userId: string, name: string): void {
+  db()
+    .prepare(`UPDATE parties SET name = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
+    .run(name, now(), id, userId);
+}
+
+export function deleteParty(id: string, userId: string): void {
+  // party_members cascades; the people themselves are untouched, which is the
+  // whole point of the join table.
+  db().prepare(`DELETE FROM parties WHERE id = ? AND user_id = ?`).run(id, userId);
+}
+
+export type AddResult = "added" | "already" | "full" | "no_such_party" | "no_such_person";
+
+/** Adding is idempotent, so a double drop costs one no-op write and nothing else. */
+export function addMember(partyId: string, userId: string, personId: string): AddResult {
+  const conn = db();
+  const party = conn.prepare(`SELECT id FROM parties WHERE id = ? AND user_id = ?`).get(partyId, userId);
+  if (!party) return "no_such_party";
+  const person = conn.prepare(`SELECT id FROM people WHERE id = ?`).get(personId);
+  if (!person) return "no_such_person";
+
+  const existing = conn
+    .prepare(`SELECT COUNT(*) AS n, COALESCE(MAX(position),-1) AS p FROM party_members WHERE party_id = ?`)
+    .get(partyId) as unknown as { n: number; p: number };
+  const dup = conn
+    .prepare(`SELECT 1 AS x FROM party_members WHERE party_id = ? AND person_id = ?`)
+    .get(partyId, personId);
+  if (dup) return "already";
+  if (existing.n >= PARTY_LIMIT) return "full";
+
+  conn
+    .prepare(`INSERT INTO party_members (party_id,person_id,position,added_at) VALUES (?,?,?,?)`)
+    .run(partyId, personId, existing.p + 1, now());
+  touch(partyId);
+  return "added";
+}
+
+export function removeMember(partyId: string, userId: string, personId: string): void {
+  db()
+    .prepare(
+      `DELETE FROM party_members WHERE party_id = ? AND person_id = ?
+         AND party_id IN (SELECT id FROM parties WHERE user_id = ?)`,
+    )
+    .run(partyId, personId, userId);
+  touch(partyId);
+}
+
+function touch(partyId: string): void {
+  db().prepare(`UPDATE parties SET updated_at = ? WHERE id = ?`).run(now(), partyId);
 }
 
 function pairKey(a: string, b: string): string {
@@ -224,15 +400,25 @@ function flip(c: PairCompat): PairCompat {
   };
 }
 
-export function partyMembers(): PersonRow[] {
+export function partyMembers(partyId: string): PersonRow[] {
   const rows = db()
-    .prepare(`SELECT ${SELECT_COLS} FROM people WHERE zone = 'party' ORDER BY position`)
-    .all() as unknown as RawRow[];
+    .prepare(
+      `SELECT ${SELECT_COLS}
+         FROM party_members m
+         JOIN people p ON p.id = m.person_id
+         LEFT JOIN users u ON u.id = p.created_by
+        WHERE m.party_id = ? ORDER BY m.position`,
+    )
+    .all(partyId) as unknown as RawRow[];
   return rows.map(hydrate);
 }
 
-export function analyzeCurrentParty(): { members: PersonRow[]; analysis: PartyAnalysis; partyHash: string } {
-  const members = partyMembers();
+export function analyzePartyById(partyId: string): {
+  members: PersonRow[];
+  analysis: PartyAnalysis;
+  partyHash: string;
+} {
+  const members = partyMembers(partyId);
   const analysis = analyzeParty(
     members.map((m) => ({ id: m.id, name: m.name, chart: m.chart })),
     (a, b) => getPairCompat(byId(members, a.id), byId(members, b.id)),
@@ -251,6 +437,34 @@ export function partyHashOf(members: PersonRow[]): string {
     .update(members.map((m) => m.chart_hash).sort().join("|"))
     .digest("hex")
     .slice(0, 32);
+}
+
+export interface Profile {
+  /** Characters this user added to the shared roster. */
+  characters_added: number;
+  /** This user's own parties. */
+  parties: number;
+  /** Total characters in the shared roster, whoever added them. */
+  roster_total: number;
+  /** Distinct people this user has placed in their parties. */
+  characters_used: number;
+}
+
+/** The numbers behind the profile card. Four counts, one round trip. */
+export function profileFor(userId: string): Profile {
+  const one = (sql: string, ...args: string[]) =>
+    (db().prepare(sql).get(...args) as unknown as { n: number }).n;
+
+  return {
+    characters_added: one(`SELECT COUNT(*) AS n FROM people WHERE created_by = ?`, userId),
+    parties: one(`SELECT COUNT(*) AS n FROM parties WHERE user_id = ?`, userId),
+    roster_total: one(`SELECT COUNT(*) AS n FROM people`),
+    characters_used: one(
+      `SELECT COUNT(DISTINCT m.person_id) AS n FROM party_members m
+         JOIN parties pt ON pt.id = m.party_id WHERE pt.user_id = ?`,
+      userId,
+    ),
+  };
 }
 
 export function getCachedReading(hash: string): { model: string; json: string } | null {

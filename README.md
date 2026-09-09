@@ -4,8 +4,21 @@ A Final Fantasy styled party builder on top of a real BaZi (八字 / ปาจ�
 Add people by name, birth date, and birth time; each one becomes a pixel-art
 character with a Four Pillars chart, a ten-year luck timeline, a life reading across
 eight areas, an element tally, a six-axis stat spread, and a Gen-Z Thai reading.
-Drag characters into the **Roster**, then into the **Party**, and the compatibility,
-relationships, and synergies recompute on the drop.
+Sign in with Google. Everyone lives in the shared **Roster**. Create as many named **parties** as you like, drag
+characters in, and the compatibility, relationships, and synergies recompute on the
+drop. A character can sit in several parties at once — dragging from the roster
+copies them in rather than moving them out, so the same person can anchor your work
+party and your family party at the same time. Parties are saved, renameable, and the
+one you had selected is the one you come back to.
+
+Sign in with a **username and password** — register once and a profile is created for
+you. Google sign-in (One Tap plus the redirect flow) is built and tested but
+temporarily switched off; `BZAAS_AUTH_MODE=google` turns it back on without a code
+change. See **[docs/AUTH.md](docs/AUTH.md)**.
+
+**The roster is shared; parties are not.** Any character you add is visible to every
+signed-in user, and they can drop it into their own party. Nobody sees the parties
+you build. Setup is in **[docs/AUTH.md](docs/AUTH.md)**.
 
 ![Board](docs/board.png)
 
@@ -16,12 +29,21 @@ npm install
 npm run dev              # http://localhost:3579
 ```
 
+Sign-in needs a Google OAuth client. Without one the app boots and says so on the
+sign-in screen rather than failing; follow **[docs/AUTH.md](docs/AUTH.md)** to get
+`GOOGLE_CLIENT_ID` and a client secret in place.
+
 Or in a container, with the credential delivered as a Docker secret:
 
 ```bash
-mkdir -p secrets
+npm run init:secrets        # creates the files Compose mounts; never overwrites
+
 printf '%s' 'sk-ant-...' > secrets/anthropic_api_key
-chmod 400 secrets/anthropic_api_key
+printf '%s' 'GOCSPX-...' > secrets/google_client_secret
+chmod 400 secrets/anthropic_api_key secrets/google_client_secret
+
+GOOGLE_CLIENT_ID=...apps.googleusercontent.com \
+BZAAS_BASE_URL=https://your-domain.example.com \
 docker compose up --build
 ```
 

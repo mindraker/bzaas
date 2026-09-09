@@ -18,11 +18,11 @@ and never repeating (3) for input it has already seen.
 SUMMON                    DRAG                        AI (optional)
   |                        |                            |
   v                        v                            v
-POST /api/people      PATCH /api/party            POST /api/reading/[id]
+POST /api/people      PATCH /api/parties/[id]     POST /api/reading/[id]
   |                        |                       POST /api/brief
-computeChart()        reorder() in one txn             |
+computeChart()        add/remove membership            |
   |                        |                      cache hit? -> return
-store chart JSON      analyzeCurrentParty()            |
+store chart JSON      analyzePartyById()               |
   + chart_hash             |                      Sonnet 5 / Opus 5
   |                   getPairCompat() per pair          |
   v                     (memoised in SQLite)       store by hash
@@ -39,14 +39,76 @@ native build step, no separate server process, and queries run in-process so a d
 does not pay network latency to reach its own data.
 
 ```sql
-people       (id PK, name, birth_date, birth_time, gender,
-              chart_json, chart_hash, zone, position, created_at,
-              engine_version, computed_year)
-             INDEX (zone, position), INDEX (chart_hash)
-pair_compat  (pair_key PK, json, created_at)
-readings     (chart_hash PK, model, json, created_at)
-party_briefs (party_hash PK, model, json, created_at)
+people        (id PK, name, birth_date, birth_time, gender,
+               chart_json, chart_hash, position, created_at,
+               engine_version, computed_year, created_by FK -> users)
+              INDEX (chart_hash)
+users         (id PK, google_sub UNIQUE, email, name, picture,
+               created_at, last_seen_at)
+sessions      (token_hash PK, user_id FK -> users, created_at, expires_at)
+oauth_tx      (id PK, state, verifier, nonce, created_at, expires_at)
+parties       (id PK, name, user_id FK -> users, position, created_at, updated_at)
+party_members (party_id FK -> parties, person_id FK -> people, position, added_at,
+               PK (party_id, person_id))
+              INDEX (party_id, position), INDEX (person_id)
+pair_compat   (pair_key PK, json, created_at)
+readings      (chart_hash PK, model, json, created_at)
+party_briefs  (party_hash PK, model, json, created_at)
 ```
+
+## Who can see what
+
+One boundary, drawn in SQL rather than in the UI:
+
+| | Scope | Enforced by |
+|---|---|---|
+| **Roster** (`people`) | shared by every signed-in user | nothing to scope - it is one list |
+| **Parties** (`parties`) | private to `user_id` | `WHERE user_id = ?` on every read *and* every write |
+
+`listParties(userId)` is the only way to read a party, and `getParty(id, userId)` is
+what every route calls before it acts, so another account's party comes back as
+**404, not 403** - a 403 would confirm the id exists. The mutations carry the owner
+in their own `WHERE` clause too, rather than checking first and writing after, which
+would leave a window between the two.
+
+Two sign-in paths end in the same place. `completeSignIn()` is the single function
+that upserts the user, adopts ownerless data if this is the first account, and mints
+the session, so the redirect callback and One Tap cannot drift apart. What differs is
+how far the token has to be trusted: the code flow reads it off a direct TLS
+connection to Google authenticated with the client secret, while a One Tap credential
+is handed over by the page and therefore gets full RS256 verification against
+Google's JWKS, with the algorithm pinned and a single-use server-issued nonce.
+
+**Birth date and time never leave the server.** `publicPerson()` projects them out
+of every response, along with `chart.input`, which holds the same values in another
+shape. They are stored, because the engine needs them to recompute a stale chart,
+but the browser is only ever given the derived chart. Removing the fields from the
+markup alone would have been cosmetic: the roster is shared, so anything in the JSON
+is readable by every signed-in user through the network tab.
+
+`created_by` on `people` is attribution, and it is what decides who may delete a
+character. Deletion pulls the character out of *everyone's* parties, so it is
+restricted to the account that added it.
+
+Sessions are opaque 256-bit tokens. The table stores only `sha256(token)`, so a
+database dump cannot be replayed as a cookie. Signing out deletes the row, which
+kills a copied cookie too.
+
+### Why membership is a join table
+
+A person belongs to any number of saved parties at once, so party membership cannot
+be a column on `people` — a column can only ever express one. `party_members` carries
+it instead, and the composite primary key makes a repeated add a no-op rather than a
+duplicate row. Both foreign keys cascade: deleting a party frees its members without
+touching them, and deleting a person lifts them out of every party they were in.
+
+Dropping a roster card into a party is therefore a **set insert, not a move**. The
+card stays in the roster, which is why the roster is the only place a person lives.
+
+An earlier build stored a single party as `people.zone`. On first boot the migration
+in `adoptLegacyZones()` lifts whoever was standing in that zone into a real saved
+party named `PARTY 1` and folds the old vault back into the roster. It clears its own
+trigger, so it is a no-op on every boot after the first.
 
 `PRAGMA journal_mode = WAL` so the reads behind a re-render never block the write
 behind a drop. `synchronous = NORMAL` because a lost roster position after a crash
@@ -110,11 +172,15 @@ computes five new pairs, not fifteen.
 
 ## Request budget per interaction
 
-A drop is **one** round trip. `PATCH /api/party` applies the move in a transaction
-and returns the recomputed party, the pair scores, and the full pair detail in the
-same response — so the client never fires a follow-up `GET`, and never fans out one
-request per pair. The client repaints optimistically before the request goes out and
-rolls back if it is rejected.
+A drop is **one** round trip. `PATCH /api/parties/[id]` applies the membership change
+and returns the updated party, the recomputed analysis, the pair scores, and the full
+pair detail in the same response — so the client never fires a follow-up `GET`, and
+never fans out one request per pair. The client repaints optimistically before the
+request goes out and rolls back if it is rejected.
+
+Selecting a different party is also one round trip (`GET /api/party?id=`). The party
+list itself is fetched once at boot and then kept current from the mutation responses,
+so switching between saved parties never re-reads the roster.
 
 Opening a character sheet is zero requests for the chart (it is already in the
 client's `people` list) and one for the template reading.

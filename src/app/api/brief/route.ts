@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { analyzeCurrentParty, getCachedBrief, getPairCompat, putCachedBrief } from "@/lib/db/repo";
+import { analyzePartyById, getCachedBrief, getPairCompat, getParty, putCachedBrief } from "@/lib/db/repo";
+import { isDenied, requireUser } from "@/lib/auth/guard";
 import { anthropic, MODELS, noteFailure } from "@/lib/llm/client";
 import { PARTY_SYSTEM, PartyBriefSchema, partyPrompt } from "@/lib/llm/prompts";
 
@@ -11,8 +12,18 @@ export const dynamic = "force-dynamic";
  * Cached by the sorted set of member chart hashes: the same party never re-bills, and
  * reordering the party does not invalidate the cache.
  */
-export async function POST() {
-  const { members, analysis, partyHash } = analyzeCurrentParty();
+export async function POST(req: Request) {
+  const auth = await requireUser();
+  if (isDenied(auth)) return auth.response;
+
+  const body = (await req.json().catch(() => ({}))) as { party_id?: string };
+  const partyId = body.party_id ?? "";
+  // Scoped to the caller, so a brief can never be generated for someone else's party.
+  if (!partyId || !getParty(partyId, auth.user.id)) {
+    return NextResponse.json({ error: "party_id required" }, { status: 400 });
+  }
+
+  const { members, analysis, partyHash } = analyzePartyById(partyId);
   if (members.length < 2) {
     return NextResponse.json({ error: "need at least two party members" }, { status: 400 });
   }

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { getCachedReading, getPerson, putCachedReading } from "@/lib/db/repo";
 import { buildReading } from "@/lib/bazi/reading";
+import { isDenied, requireUser } from "@/lib/auth/guard";
 import { anthropic, MODELS, noteFailure } from "@/lib/llm/client";
 import { READING_SYSTEM, ReadingSchema, readingPrompt } from "@/lib/llm/prompts";
 import type { Reading } from "@/lib/bazi/reading";
@@ -14,6 +15,9 @@ export const dynamic = "force-dynamic";
  * never billed twice.
  */
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const auth = await requireUser();
+  if (isDenied(auth)) return auth.response;
+
   const { id } = await ctx.params;
   const person = getPerson(id);
   if (!person) return NextResponse.json({ error: "not found" }, { status: 404 });
@@ -21,6 +25,9 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 }
 
 export async function POST(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const auth = await requireUser();
+  if (isDenied(auth)) return auth.response;
+
   const { id } = await ctx.params;
   const person = getPerson(id);
   if (!person) return NextResponse.json({ error: "not found" }, { status: 404 });

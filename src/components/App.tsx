@@ -16,11 +16,18 @@ import { DropZone } from "./DropZone";
 import { CardFace, DraggableCard } from "./CharacterCard";
 import { SummonForm } from "./SummonForm";
 import { CharacterSheet } from "./CharacterSheet";
+import { PartyBoard } from "./PartyBoard";
 import { PartyPanel, type PartyState } from "./PartyPanel";
-import { PARTY_LIMIT, type PersonView, type Zone } from "@/lib/ui";
+import { ProfileMenu, type Me, type Profile } from "./ProfileMenu";
+import { SignIn } from "./SignIn";
+import { PARTY_LIMIT, type PartyView, type PersonView, type Zone } from "@/lib/ui";
+
+const LAST_PARTY_KEY = "bzaas:last-party";
 
 export function App() {
   const [people, setPeople] = useState<PersonView[]>([]);
+  const [parties, setParties] = useState<PartyView[]>([]);
+  const [selectedParty, setSelectedParty] = useState<string | null>(null);
   const [party, setParty] = useState<PartyState | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -28,6 +35,14 @@ export function App() {
   const [llm, setLlm] = useState<LlmStatus | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [urlRead, setUrlRead] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [me, setMe] = useState<Me | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [googleReady, setGoogleReady] = useState(false);
+  const [passwordReady, setPasswordReady] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [signedOut, setSignedOut] = useState(false);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -39,8 +54,10 @@ export function App() {
     setLlm((await res.json()).llm);
   }, []);
 
-  const refreshParty = useCallback(async () => {
-    const res = await fetch("/api/party");
+  const loadAnalysis = useCallback(async (partyId: string | null) => {
+    if (!partyId) return setParty(null);
+    const res = await fetch(`/api/party?id=${encodeURIComponent(partyId)}`);
+    if (!res.ok) return setParty(null);
     setParty(await res.json());
   }, []);
 
@@ -64,26 +81,103 @@ export function App() {
     window.history.replaceState(null, "", url);
   }, [openId, urlRead]);
 
+  // Identity first. Nothing else is fetched until we know who is asking, because
+  // every data route 401s without a session anyway.
   useEffect(() => {
+    const url = new URL(window.location.href);
+    const err = url.searchParams.get("auth_error");
+    if (err) {
+      setAuthError(err);
+      url.searchParams.delete("auth_error");
+      window.history.replaceState(null, "", url);
+    }
+    if (url.searchParams.get("signed_out") === "1") {
+      setSignedOut(true);
+      url.searchParams.delete("signed_out");
+      window.history.replaceState(null, "", url);
+    }
+
+    fetch("/api/me")
+      .then((r) => r.json())
+      .then((d) => {
+        setMe(d.user);
+        setProfile(d.profile ?? null);
+        setGoogleReady(Boolean(d.google_enabled));
+        setPasswordReady(Boolean(d.password_enabled));
+      })
+      .catch(() => setMe(null))
+      .finally(() => setAuthChecked(true));
+  }, []);
+
+  useEffect(() => {
+    if (!me) return;
     Promise.all([
       fetch("/api/people").then((r) => r.json()),
-      fetch("/api/party").then((r) => r.json()),
+      fetch("/api/parties").then((r) => r.json()),
       fetch("/api/status").then((r) => r.json()),
     ])
       .then(([p, pt, st]) => {
         setPeople(p.people);
-        setParty(pt);
+        setParties(pt.parties);
         setLlm(st.llm);
+
+        // Reopen whichever party was last selected, so a reload lands where the
+        // user left off rather than on party one.
+        const remembered = window.localStorage.getItem(LAST_PARTY_KEY);
+        const pick =
+          (pt.parties as PartyView[]).find((x) => x.id === remembered)?.id ??
+          (pt.parties as PartyView[])[0]?.id ??
+          null;
+        setSelectedParty(pick);
+        return loadAnalysis(pick);
       })
       .finally(() => setLoaded(true));
+  }, [loadAnalysis, me]);
+
+  const refreshProfile = useCallback(async () => {
+    const d = await fetch("/api/me").then((r) => r.json());
+    setProfile(d.profile ?? null);
   }, []);
 
-  const zones = useMemo(() => {
-    const by: Record<Zone, PersonView[]> = { vault: [], roster: [], party: [] };
-    for (const p of people) by[p.zone].push(p);
-    for (const key of Object.keys(by) as Zone[]) by[key].sort((a, b) => a.position - b.position);
-    return by;
-  }, [people]);
+  async function signOut() {
+    // Best effort: stops One Tap from re-selecting this account on the way out.
+    // The sign-in screen calls it too, which is the path that always runs.
+    try {
+      window.google?.accounts?.id?.disableAutoSelect();
+    } catch {
+      // GIS is not loaded on the board. Nothing to clear.
+    }
+    await fetch("/api/auth/logout", { method: "POST" });
+    // A full reload rather than clearing state by hand: it guarantees nothing from
+    // the previous account is left in memory or in a stale request in flight.
+    window.location.href = "/?signed_out=1";
+  }
+
+  useEffect(() => {
+    if (selectedParty) window.localStorage.setItem(LAST_PARTY_KEY, selectedParty);
+  }, [selectedParty]);
+
+  const roster = useMemo(
+    () => [...people].sort((a, b) => a.position - b.position),
+    [people],
+  );
+
+  /** How many saved parties each person appears in, for the roster badge. */
+  const membershipCount = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of parties) {
+      for (const id of p.member_ids) counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    return counts;
+  }, [parties]);
+
+  const selected = parties.find((p) => p.id === selectedParty) ?? null;
+  const memberSet = useMemo(() => new Set(selected?.member_ids ?? []), [selected]);
+
+  function flash(msg: string) {
+    setToast(msg);
+    window.setTimeout(() => setToast((t) => (t === msg ? null : t)), 3200);
+  }
 
   async function createPerson(input: {
     name: string;
@@ -101,6 +195,7 @@ export function App() {
       const data = await res.json();
       if (!res.ok) return data.error ?? "สร้างตัวละครไม่สำเร็จ";
       setPeople((prev) => [...prev, data.person]);
+      void refreshProfile();
       return null;
     } finally {
       setBusy(false);
@@ -108,116 +203,230 @@ export function App() {
   }
 
   async function removePerson(id: string) {
+    const previousPeople = people;
+    const previousParties = parties;
     setPeople((prev) => prev.filter((p) => p.id !== id));
+    setParties((prev) =>
+      prev.map((p) => ({ ...p, member_ids: p.member_ids.filter((m) => m !== id) })),
+    );
     setOpenId(null);
-    await fetch(`/api/people/${id}`, { method: "DELETE" });
-    await refreshParty();
+
+    const res = await fetch(`/api/people/${id}`, { method: "DELETE" });
+    if (!res.ok) {
+      // The roster is shared, so the server refuses a delete from anyone but the
+      // account that added the character. Put the board back and say why.
+      const data = await res.json().catch(() => ({}));
+      setPeople(previousPeople);
+      setParties(previousParties);
+      flash(data.error ?? "ลบตัวละครไม่สำเร็จ");
+      return;
+    }
+    void refreshProfile();
+    await loadAnalysis(selectedParty);
+  }
+
+  async function createParty(name: string) {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/parties", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      if (!res.ok) return flash("สร้างปาร์ตี้ไม่สำเร็จ");
+      const { party: created } = (await res.json()) as { party: PartyView };
+      setParties((prev) => [...prev, created]);
+      setSelectedParty(created.id);
+      void refreshProfile();
+      await loadAnalysis(created.id);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function renameParty(id: string, name: string) {
+    const previous = parties;
+    setParties((prev) => prev.map((p) => (p.id === id ? { ...p, name } : p)));
+    const res = await fetch(`/api/parties/${id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    if (!res.ok) {
+      setParties(previous);
+      flash("เปลี่ยนชื่อปาร์ตี้ไม่สำเร็จ");
+    }
+  }
+
+  async function deletePartyById(id: string) {
+    const remaining = parties.filter((p) => p.id !== id);
+    setParties(remaining);
+    const next = id === selectedParty ? (remaining[0]?.id ?? null) : selectedParty;
+    setSelectedParty(next);
+    await fetch(`/api/parties/${id}`, { method: "DELETE" });
+    void refreshProfile();
+    await loadAnalysis(next);
+  }
+
+  async function selectParty(id: string) {
+    setSelectedParty(id);
+    setParty(null);
+    await loadAnalysis(id);
+  }
+
+  /**
+   * Membership is a set operation, not a move: the card stays in the roster and the
+   * person may sit in several parties at once. The board repaints optimistically,
+   * then one PATCH applies the change and returns the recomputed analysis with it,
+   * so a drop still costs exactly one round trip.
+   */
+  async function mutateMembership(personId: string, op: "add" | "remove") {
+    if (!selectedParty) return flash("สร้างหรือเลือกปาร์ตี้ก่อน");
+    const previousParties = parties;
+    const previousAnalysis = party;
+
+    setParties((prev) =>
+      prev.map((p) =>
+        p.id !== selectedParty
+          ? p
+          : {
+              ...p,
+              member_ids:
+                op === "add"
+                  ? p.member_ids.includes(personId)
+                    ? p.member_ids
+                    : [...p.member_ids, personId]
+                  : p.member_ids.filter((m) => m !== personId),
+            },
+      ),
+    );
+
+    try {
+      const res = await fetch(`/api/parties/${selectedParty}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(op === "add" ? { add: personId } : { remove: personId }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error ?? "rejected");
+      }
+      const data = (await res.json()) as { party: PartyView } & PartyState;
+      setParties((prev) => prev.map((p) => (p.id === data.party.id ? data.party : p)));
+      setParty(data);
+      void refreshProfile();
+    } catch (e) {
+      setParties(previousParties);
+      setParty(previousAnalysis);
+      flash((e as Error).message === "party is full" ? "ปาร์ตี้เต็มแล้ว" : "อัปเดตปาร์ตี้ไม่สำเร็จ");
+    }
   }
 
   function onDragStart(e: DragStartEvent) {
     setDragId(String(e.active.id));
   }
 
-  /**
-   * Optimistic move: the board repaints immediately, then the server applies the
-   * whole move in one transaction and hands back the recomputed party in the same
-   * response, so a drop costs exactly one round trip.
-   */
-  async function onDragEnd(e: DragEndEvent) {
+  function onDragEnd(e: DragEndEvent) {
     setDragId(null);
-    const id = String(e.active.id);
     const target = e.over?.id as Zone | undefined;
     if (!target) return;
 
-    const person = people.find((p) => p.id === id);
-    if (!person || person.zone === target) return;
-    if (target === "party" && zones.party.length >= PARTY_LIMIT) return;
+    const origin = e.active.data.current?.zone as Zone | undefined;
+    const personId = e.active.data.current?.personId as string | undefined;
+    if (!personId || !origin) return;
 
-    const position = zones[target].length;
-    const previous = people;
-    setPeople((prev) => prev.map((p) => (p.id === id ? { ...p, zone: target, position } : p)));
-
-    try {
-      const res = await fetch("/api/party", {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ moves: [{ id, zone: target, position }] }),
-      });
-      if (!res.ok) throw new Error("move rejected");
-      setParty(await res.json());
-    } catch {
-      setPeople(previous);
-      await refreshParty();
+    if (target === "party" && origin === "roster") {
+      if (memberSet.has(personId)) return flash("อยู่ในปาร์ตี้นี้อยู่แล้ว");
+      if (memberSet.size >= PARTY_LIMIT) return flash("ปาร์ตี้เต็มแล้ว");
+      void mutateMembership(personId, "add");
+    } else if (target === "roster" && origin === "party") {
+      void mutateMembership(personId, "remove");
     }
   }
 
-  const dragged = dragId ? people.find((p) => p.id === dragId) : null;
+  const draggedId = dragId?.split(":").slice(1).join(":") ?? null;
+  const dragged = draggedId ? people.find((p) => p.id === draggedId) : null;
   const open = openId ? people.find((p) => p.id === openId) : null;
+
+  // Hold the frame until we know whether there is a session, so the sign-in screen
+  // never flashes over an already-authenticated board.
+  if (!authChecked) {
+    return (
+      <div className="grid min-h-[100dvh] place-items-center" aria-busy="true">
+        <p className="m-0 font-[family-name:var(--font-ui)] text-[13px] text-ink-dim">LOADING...</p>
+      </div>
+    );
+  }
+
+  if (!me) {
+    return (
+      <SignIn
+        error={authError}
+        configured={googleReady}
+        signedOut={signedOut}
+        passwordEnabled={passwordReady}
+        // A full load so the board mounts with the session already in place.
+        onSignedIn={() => (window.location.href = "/")}
+      />
+    );
+  }
 
   return (
     <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd}>
       <div className="mx-auto max-w-[1400px] px-3 py-4 sm:px-5 sm:py-6">
-        <Header llm={llm} count={people.length} partySize={zones.party.length} />
+        <Header
+          llm={llm}
+          count={people.length}
+          parties={parties.length}
+          partySize={memberSet.size}
+          me={me}
+          profile={profile}
+          onSignOut={signOut}
+        />
 
-        <div className="mt-4 grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)_380px]">
-          <div className="flex flex-col gap-4">
+        <div className="mt-4 grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+          <div className="flex flex-col gap-4 lg:sticky lg:top-4 lg:self-start">
             <SummonForm onCreated={createPerson} busy={busy} />
-            <Window title="VAULT" right={<Count n={zones.vault.length} />}>
-              <DropZone zone="vault">
-                <ZoneGrid
-                  people={zones.vault}
+            <Window title="ROSTER" right={<Count n={people.length} />}>
+              <DropZone zone="roster" className="min-h-[248px]">
+                <RosterGrid
+                  people={roster}
                   loaded={loaded}
-                  cols="grid-cols-2"
-                  compact
+                  inParty={memberSet}
+                  membershipCount={membershipCount}
+                  meId={me.id}
                   onOpen={setOpenId}
-                  empty="ตัวละครที่เพิ่งเรียกมาจะมาอยู่ตรงนี้ ลากไป ROSTER ได้เลย"
                 />
               </DropZone>
             </Window>
           </div>
 
-          <Window
-            title="ROSTER"
-            right={<Count n={zones.roster.length} />}
-            className="self-start"
-          >
-            <DropZone zone="roster" className="min-h-[248px]">
-              <ZoneGrid
-                people={zones.roster}
-                loaded={loaded}
-                cols="grid-cols-2 sm:grid-cols-3 xl:grid-cols-4"
-                onOpen={setOpenId}
-                empty="ลากตัวละครจาก VAULT มาที่นี่เพื่อเก็บเข้าคลังตัวละครที่พร้อมลงสนาม"
-              />
-            </DropZone>
-
-            <div className="mt-4">
-              <div className="mb-2 flex items-center justify-between">
-                <h2 className="m-0 font-[family-name:var(--font-ui)] text-[13px] font-semibold tracking-[0.18em] text-gold">
-                  PARTY
-                </h2>
-                <span className="font-[family-name:var(--font-ui)] text-[12px] text-ink-dim">
-                  {zones.party.length}/{PARTY_LIMIT}
-                </span>
-              </div>
-              <DropZone zone="party" full={zones.party.length >= PARTY_LIMIT} className="min-h-[176px]">
-                <ZoneGrid
-                  people={zones.party}
-                  loaded={loaded}
-                  cols="grid-cols-3 sm:grid-cols-4 xl:grid-cols-6"
-                  compact
-                  onOpen={setOpenId}
-                  empty="วางตัวละครที่นี่แล้วระบบจะคำนวณความเข้ากัน ความสัมพันธ์ และซินเนอร์จี้ให้ทันที"
-                />
-              </DropZone>
-            </div>
-          </Window>
-
-          <div className="lg:sticky lg:top-4 lg:self-start">
-            <PartyPanel state={party} onLlmResult={refreshLlm} />
+          <div className="flex min-w-0 flex-col gap-4">
+            <PartyBoard
+              parties={parties}
+              selectedId={selectedParty}
+              people={people}
+              busy={busy}
+              onSelect={selectParty}
+              onCreate={createParty}
+              onRename={renameParty}
+              onDelete={deletePartyById}
+              onRemoveMember={(id) => void mutateMembership(id, "remove")}
+              onOpen={setOpenId}
+            />
+            <PartyPanel state={party} partyName={selected?.name ?? null} onLlmResult={refreshLlm} />
           </div>
         </div>
       </div>
+
+      {toast ? (
+        <p
+          role="status"
+          className="win fixed inset-x-4 bottom-4 z-50 m-0 mx-auto max-w-[32ch] px-3 py-2 text-center text-[14px] text-gold"
+        >
+          {toast}
+        </p>
+      ) : null}
 
       <DragOverlay dropAnimation={null}>
         {dragged ? (
@@ -232,6 +441,7 @@ export function App() {
           person={open}
           onClose={() => setOpenId(null)}
           onDelete={removePerson}
+          canDelete={open.created_by === me.id}
           onLlmResult={refreshLlm}
         />
       ) : null}
@@ -243,25 +453,25 @@ function Count({ n }: { n: number }) {
   return <span className="font-[family-name:var(--font-ui)] text-[12px] text-ink-dim">{n}</span>;
 }
 
-function ZoneGrid({
+function RosterGrid({
   people,
   loaded,
-  cols,
-  compact,
+  inParty,
+  membershipCount,
+  meId,
   onOpen,
-  empty,
 }: {
   people: PersonView[];
   loaded: boolean;
-  cols: string;
-  compact?: boolean;
+  inParty: Set<string>;
+  membershipCount: Map<string, number>;
+  meId: string;
   onOpen: (id: string) => void;
-  empty: string;
 }) {
   if (!loaded) {
     return (
-      <div className={`grid gap-2 ${cols}`} aria-busy="true">
-        {[0, 1, 2].map((i) => (
+      <div className="grid grid-cols-2 gap-2" aria-busy="true">
+        {[0, 1, 2, 3].map((i) => (
           <div key={i} className="win h-[136px] opacity-30" />
         ))}
       </div>
@@ -269,16 +479,46 @@ function ZoneGrid({
   }
   if (people.length === 0) {
     return (
-      <p className="m-0 grid min-h-[104px] place-items-center px-4 text-center text-[14px] leading-relaxed text-ink-dim">
-        {empty}
+      <p className="m-0 grid min-h-[224px] place-items-center px-4 text-center text-[15px] leading-relaxed text-ink-dim">
+        ยังไม่มีใครเพิ่มตัวละคร เรียกตัวละครด้วยฟอร์มด้านบน
+        แล้วลากการ์ดไปวางในปาร์ตี้ทางขวา
       </p>
     );
   }
   return (
-    <div className={`grid gap-2 ${cols}`}>
-      {people.map((p) => (
-        <DraggableCard key={p.id} person={p} compact={compact} onOpen={onOpen} />
-      ))}
+    <div className="grid grid-cols-2 gap-2">
+      {people.map((p) => {
+        const n = membershipCount.get(p.id) ?? 0;
+        const mine = p.created_by === meId;
+        return (
+          <DraggableCard
+            key={p.id}
+            person={p}
+            origin="roster"
+            compact
+            onOpen={onOpen}
+            // The roster is shared, so say whose character this is. "MINE" is the
+            // one that matters: it is the only one this account can delete.
+            footnote={
+              mine ? "MINE" : (p.created_by_name ?? "").trim() || null
+            }
+            badge={
+              n > 0 ? (
+                <span
+                  title={`อยู่ใน ${n} ปาร์ตี้`}
+                  className="grid h-5 min-w-5 place-items-center border-2 border-[#050813] px-1 font-[family-name:var(--font-ui)] text-[10px]"
+                  style={{
+                    background: inParty.has(p.id) ? "#f5c542" : "#1b1f4d",
+                    color: inParty.has(p.id) ? "#050813" : "#9aa4d8",
+                  }}
+                >
+                  ×{n}
+                </span>
+              ) : null
+            }
+          />
+        );
+      })}
     </div>
   );
 }
@@ -295,11 +535,19 @@ export interface LlmStatus {
 function Header({
   llm,
   count,
+  parties,
   partySize,
+  me,
+  profile,
+  onSignOut,
 }: {
   llm: LlmStatus | null;
   count: number;
+  parties: number;
   partySize: number;
+  me: Me;
+  profile: Profile | null;
+  onSignOut: () => void;
 }) {
   return (
     <header className="win flex flex-wrap items-center justify-between gap-3 px-4 py-3">
@@ -315,6 +563,10 @@ function Header({
         <div className="text-right">
           <dt className="m-0 font-[family-name:var(--font-ui)] text-[11px] text-ink-dim">ROSTER</dt>
           <dd className="m-0 font-[family-name:var(--font-ui)] text-[16px]">{count}</dd>
+        </div>
+        <div className="text-right">
+          <dt className="m-0 font-[family-name:var(--font-ui)] text-[11px] text-ink-dim">PARTIES</dt>
+          <dd className="m-0 font-[family-name:var(--font-ui)] text-[16px]">{parties}</dd>
         </div>
         <div className="text-right">
           <dt className="m-0 font-[family-name:var(--font-ui)] text-[11px] text-ink-dim">PARTY</dt>
@@ -343,6 +595,7 @@ function Header({
           </dd>
         </div>
       </dl>
+      <ProfileMenu me={me} profile={profile} onSignOut={onSignOut} />
     </header>
   );
 }

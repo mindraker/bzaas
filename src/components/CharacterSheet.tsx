@@ -38,11 +38,14 @@ export function CharacterSheet({
   person,
   onClose,
   onDelete,
+  canDelete,
   onLlmResult,
 }: {
   person: PersonView;
   onClose: () => void;
   onDelete: (id: string) => void;
+  /** The roster is shared; only the account that added a character may remove it. */
+  canDelete: boolean;
   onLlmResult: () => void;
 }) {
   const [reading, setReading] = useState<Reading | null>(null);
@@ -106,13 +109,23 @@ export function CharacterSheet({
           title={`CHARACTER SHEET · ${CLASS_BY_STEM[dm.zh]}`}
           right={
             <div className="flex items-center gap-2">
-              <button
-                onClick={() => onDelete(person.id)}
-                className="btn-pixel grid h-8 w-8 place-items-center"
-                aria-label="ลบตัวละครนี้"
-              >
-                <Trash size={15} weight="bold" />
-              </button>
+              {canDelete ? (
+                <button
+                  onClick={() => onDelete(person.id)}
+                  className="btn-pixel grid h-8 w-8 place-items-center"
+                  aria-label="ลบตัวละครนี้"
+                  title="ลบออกจาก ROSTER ที่ใช้ร่วมกัน จะหายจากปาร์ตี้ของทุกคนด้วย"
+                >
+                  <Trash size={15} weight="bold" />
+                </button>
+              ) : (
+                <span
+                  className="font-[family-name:var(--font-ui)] text-[11px] text-ink-dim"
+                  title="ลบได้เฉพาะคนที่เพิ่มตัวละครนี้"
+                >
+                  {person.created_by_name ? `+ ${person.created_by_name}` : "SHARED"}
+                </span>
+              )}
               <button
                 onClick={onClose}
                 className="btn-pixel grid h-8 w-8 place-items-center"
@@ -143,7 +156,6 @@ export function CharacterSheet({
               <div className="w-full text-center">
                 <p className="m-0 text-[19px] font-semibold leading-tight">{person.name}</p>
                 <p className="m-0 mt-1 font-[family-name:var(--font-ui)] text-[12px] tracking-[0.08em] text-ink-dim">
-                  {person.birth_date} · {person.birth_time} ·{" "}
                   {person.gender === "male" ? "MALE" : "FEMALE"}
                 </p>
               </div>

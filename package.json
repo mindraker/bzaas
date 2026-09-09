@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start -p 3579",
     "typecheck": "tsc --noEmit",
-    "check:secrets": "bash scripts/check-secrets.sh"
+    "check:secrets": "bash scripts/check-secrets.sh",
+    "init:secrets": "bash scripts/init-secrets.sh"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.124.0",
