@@ -41,6 +41,9 @@ export const CLASS_BY_STEM: Record<string, string> = {
   癸: "ORACLE",
 };
 
+/** The ten classes in stem order, for a filter control that never reshuffles. */
+export const ALL_CLASSES: string[] = Object.values(CLASS_BY_STEM);
+
 export function spriteUrl(stemZh: string): string {
   return `/sprites/${SPRITE_BY_STEM[stemZh] ?? "jia"}.png`;
 }

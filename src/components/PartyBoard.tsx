@@ -78,7 +78,7 @@ export function PartyBoard({
                       key={m.id}
                       person={m}
                       origin="party"
-                      compact
+                      size="md"
                       onOpen={onOpen}
                       action={
                         <button

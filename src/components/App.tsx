@@ -19,7 +19,9 @@ import { CharacterSheet } from "./CharacterSheet";
 import { PartyBoard } from "./PartyBoard";
 import { PartyPanel, type PartyState } from "./PartyPanel";
 import { ProfileMenu, type Me, type Profile } from "./ProfileMenu";
+import { RosterFilters } from "./RosterFilters";
 import { SignIn } from "./SignIn";
+import { CLASS_BY_STEM } from "@/lib/bazi/sprites";
 import { PARTY_LIMIT, type PartyView, type PersonView, type Zone } from "@/lib/ui";
 
 const LAST_PARTY_KEY = "bzaas:last-party";
@@ -43,6 +45,8 @@ export function App() {
   const [passwordReady, setPasswordReady] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [signedOut, setSignedOut] = useState(false);
+  const [rosterQuery, setRosterQuery] = useState("");
+  const [rosterClass, setRosterClass] = useState("all");
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -161,6 +165,20 @@ export function App() {
     () => [...people].sort((a, b) => a.position - b.position),
     [people],
   );
+
+  /** View-only narrowing of the roster grid. Membership, ownership, and every
+   *  other computation still runs off the full `people` list. */
+  const filteredRoster = useMemo(() => {
+    const q = rosterQuery.trim().toLowerCase();
+    if (!q && rosterClass === "all") return roster;
+    return roster.filter((p) => {
+      if (q && !p.name.toLowerCase().includes(q)) return false;
+      if (rosterClass !== "all" && CLASS_BY_STEM[p.chart.day_master.zh] !== rosterClass) {
+        return false;
+      }
+      return true;
+    });
+  }, [roster, rosterQuery, rosterClass]);
 
   /** How many saved parties each person appears in, for the roster badge. */
   const membershipCount = useMemo(() => {
@@ -344,8 +362,13 @@ export function App() {
     }
   }
 
+  const draggedOrigin = dragId?.split(":")[0] as Zone | undefined;
   const draggedId = dragId?.split(":").slice(1).join(":") ?? null;
   const dragged = draggedId ? people.find((p) => p.id === draggedId) : null;
+  // The ghost under the cursor should look like whichever card is actually moving,
+  // not always the party size - a roster drag would otherwise float a card twice
+  // the size of the one that was just picked up.
+  const draggedSize = draggedOrigin === "roster" ? "sm" : "md";
   const open = openId ? people.find((p) => p.id === openId) : null;
 
   // Hold the frame until we know whether there is a session, so the sign-in screen
@@ -385,12 +408,27 @@ export function App() {
         />
 
         <div className="mt-4 grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
-          <div className="flex flex-col gap-4 lg:sticky lg:top-4 lg:self-start">
+          {/* The roster's own list already scrolls internally, but a long SUMMON
+              form plus a full roster panel can still add up to more than a short
+              viewport - sticky alone cannot pin a box taller than the screen. This
+              caps the whole sidebar to the viewport as a fallback, so PARTY stays
+              reachable for a drop without a page-level scroll stealing the roster
+              out of view first. */}
+          <div className="flex flex-col gap-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:self-start lg:overflow-y-auto">
             <SummonForm onCreated={createPerson} busy={busy} />
             <Window title="ROSTER" right={<Count n={people.length} />}>
-              <DropZone zone="roster" className="min-h-[248px]">
+              <RosterFilters
+                query={rosterQuery}
+                onQuery={setRosterQuery}
+                cls={rosterClass}
+                onClass={setRosterClass}
+                shown={filteredRoster.length}
+                total={roster.length}
+              />
+              <DropZone zone="roster" className="max-h-[440px] min-h-[160px] overflow-y-auto">
                 <RosterGrid
-                  people={roster}
+                  people={filteredRoster}
+                  totalCount={roster.length}
                   loaded={loaded}
                   inParty={memberSet}
                   membershipCount={membershipCount}
@@ -430,8 +468,10 @@ export function App() {
 
       <DragOverlay dropAnimation={null}>
         {dragged ? (
-          <div className="w-[132px] rotate-2 drop-shadow-[0_10px_0_rgba(0,0,0,0.45)]">
-            <CardFace person={dragged} compact dragging />
+          <div
+            className={`rotate-2 drop-shadow-[0_10px_0_rgba(0,0,0,0.45)] ${draggedSize === "sm" ? "w-[76px]" : "w-[132px]"}`}
+          >
+            <CardFace person={dragged} size={draggedSize} dragging />
           </div>
         ) : null}
       </DragOverlay>
@@ -455,6 +495,7 @@ function Count({ n }: { n: number }) {
 
 function RosterGrid({
   people,
+  totalCount,
   loaded,
   inParty,
   membershipCount,
@@ -462,6 +503,9 @@ function RosterGrid({
   onOpen,
 }: {
   people: PersonView[];
+  /** The unfiltered roster size, so an empty *filtered* list reads differently
+   *  from a genuinely empty roster. */
+  totalCount: number;
   loaded: boolean;
   inParty: Set<string>;
   membershipCount: Map<string, number>;
@@ -470,23 +514,24 @@ function RosterGrid({
 }) {
   if (!loaded) {
     return (
-      <div className="grid grid-cols-2 gap-2" aria-busy="true">
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="win h-[136px] opacity-30" />
+      <div className="grid grid-cols-4 gap-1.5" aria-busy="true">
+        {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+          <div key={i} className="win h-[72px] opacity-30" />
         ))}
       </div>
     );
   }
   if (people.length === 0) {
     return (
-      <p className="m-0 grid min-h-[224px] place-items-center px-4 text-center text-[15px] leading-relaxed text-ink-dim">
-        ยังไม่มีใครเพิ่มตัวละคร เรียกตัวละครด้วยฟอร์มด้านบน
-        แล้วลากการ์ดไปวางในปาร์ตี้ทางขวา
+      <p className="m-0 grid min-h-[140px] place-items-center px-4 text-center text-[14px] leading-relaxed text-ink-dim">
+        {totalCount === 0
+          ? "ยังไม่มีใครเพิ่มตัวละคร เรียกตัวละครด้วยฟอร์มด้านบน แล้วลากการ์ดไปวางในปาร์ตี้ทางขวา"
+          : "ไม่พบตัวละครที่ตรงกับตัวกรอง ลองเปลี่ยนคำค้นหาหรือคลาส"}
       </p>
     );
   }
   return (
-    <div className="grid grid-cols-2 gap-2">
+    <div className="grid grid-cols-4 gap-1.5">
       {people.map((p) => {
         const n = membershipCount.get(p.id) ?? 0;
         const mine = p.created_by === meId;
@@ -495,7 +540,7 @@ function RosterGrid({
             key={p.id}
             person={p}
             origin="roster"
-            compact
+            size="sm"
             onOpen={onOpen}
             // The roster is shared, so say whose character this is. "MINE" is the
             // one that matters: it is the only one this account can delete.
@@ -506,7 +551,7 @@ function RosterGrid({
               n > 0 ? (
                 <span
                   title={`อยู่ใน ${n} ปาร์ตี้`}
-                  className="grid h-5 min-w-5 place-items-center border-2 border-[#050813] px-1 font-[family-name:var(--font-ui)] text-[10px]"
+                  className="grid h-3.5 min-w-3.5 place-items-center border border-[#050813] px-0.5 font-[family-name:var(--font-ui)] text-[8px]"
                   style={{
                     background: inParty.has(p.id) ? "#f5c542" : "#1b1f4d",
                     color: inParty.has(p.id) ? "#050813" : "#9aa4d8",
