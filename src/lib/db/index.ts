@@ -71,6 +71,15 @@ function migrate(conn: DatabaseSync) {
       created_at  INTEGER NOT NULL
     );
 
+    -- LLM guild-war brief cached by the sorted pair of the two parties' hashes, so
+    -- swapping which side is "left" or "right" still hits the same row.
+    CREATE TABLE IF NOT EXISTS alliance_briefs (
+      alliance_hash TEXT PRIMARY KEY,
+      model         TEXT NOT NULL,
+      json          TEXT NOT NULL,
+      created_at    INTEGER NOT NULL
+    );
+
     -- A saved, named party. Parties are first-class rows so a person can sit in
     -- several of them at once, which a column on the people table cannot express.
     CREATE TABLE IF NOT EXISTS parties (

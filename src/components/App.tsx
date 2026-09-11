@@ -21,6 +21,7 @@ import { PartyPanel, type PartyState } from "./PartyPanel";
 import { ProfileMenu, type Me, type Profile } from "./ProfileMenu";
 import { RosterFilters } from "./RosterFilters";
 import { SignIn } from "./SignIn";
+import { GuildWar } from "./GuildWar";
 import { CLASS_BY_STEM } from "@/lib/bazi/sprites";
 import { PARTY_LIMIT, type PartyView, type PersonView, type Zone } from "@/lib/ui";
 
@@ -47,6 +48,7 @@ export function App() {
   const [signedOut, setSignedOut] = useState(false);
   const [rosterQuery, setRosterQuery] = useState("");
   const [rosterClass, setRosterClass] = useState("all");
+  const [view, setView] = useState<"roster" | "guildwar">("roster");
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -395,7 +397,7 @@ export function App() {
   }
 
   return (
-    <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd}>
+    <>
       <div className="mx-auto max-w-[1400px] px-3 py-4 sm:px-5 sm:py-6">
         <Header
           llm={llm}
@@ -407,54 +409,74 @@ export function App() {
           onSignOut={signOut}
         />
 
-        <div className="mt-4 grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
-          {/* The roster's own list already scrolls internally, but a long SUMMON
-              form plus a full roster panel can still add up to more than a short
-              viewport - sticky alone cannot pin a box taller than the screen. This
-              caps the whole sidebar to the viewport as a fallback, so PARTY stays
-              reachable for a drop without a page-level scroll stealing the roster
-              out of view first. */}
-          <div className="flex flex-col gap-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:self-start lg:overflow-y-auto">
-            <SummonForm onCreated={createPerson} busy={busy} />
-            <Window title="ROSTER" right={<Count n={people.length} />}>
-              <RosterFilters
-                query={rosterQuery}
-                onQuery={setRosterQuery}
-                cls={rosterClass}
-                onClass={setRosterClass}
-                shown={filteredRoster.length}
-                total={roster.length}
-              />
-              <DropZone zone="roster" className="max-h-[440px] min-h-[160px] overflow-y-auto">
-                <RosterGrid
-                  people={filteredRoster}
-                  totalCount={roster.length}
-                  loaded={loaded}
-                  inParty={memberSet}
-                  membershipCount={membershipCount}
-                  meId={me.id}
+        <MainTabs view={view} onChange={setView} />
+
+        {view === "roster" ? (
+          <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd}>
+            <div className="mt-4 grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+              {/* The roster's own list already scrolls internally, but a long SUMMON
+                  form plus a full roster panel can still add up to more than a short
+                  viewport - sticky alone cannot pin a box taller than the screen. This
+                  caps the whole sidebar to the viewport as a fallback, so PARTY stays
+                  reachable for a drop without a page-level scroll stealing the roster
+                  out of view first. */}
+              <div className="flex flex-col gap-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:self-start lg:overflow-y-auto">
+                <SummonForm onCreated={createPerson} busy={busy} />
+                <Window title="ROSTER" right={<Count n={people.length} />}>
+                  <RosterFilters
+                    query={rosterQuery}
+                    onQuery={setRosterQuery}
+                    cls={rosterClass}
+                    onClass={setRosterClass}
+                    shown={filteredRoster.length}
+                    total={roster.length}
+                  />
+                  <DropZone zone="roster" className="max-h-[440px] min-h-[160px] overflow-y-auto">
+                    <RosterGrid
+                      people={filteredRoster}
+                      totalCount={roster.length}
+                      loaded={loaded}
+                      inParty={memberSet}
+                      membershipCount={membershipCount}
+                      meId={me.id}
+                      onOpen={setOpenId}
+                    />
+                  </DropZone>
+                </Window>
+              </div>
+
+              <div className="flex min-w-0 flex-col gap-4">
+                <PartyBoard
+                  parties={parties}
+                  selectedId={selectedParty}
+                  people={people}
+                  busy={busy}
+                  onSelect={selectParty}
+                  onCreate={createParty}
+                  onRename={renameParty}
+                  onDelete={deletePartyById}
+                  onRemoveMember={(id) => void mutateMembership(id, "remove")}
                   onOpen={setOpenId}
                 />
-              </DropZone>
-            </Window>
-          </div>
+                <PartyPanel state={party} partyName={selected?.name ?? null} onLlmResult={refreshLlm} />
+              </div>
+            </div>
 
-          <div className="flex min-w-0 flex-col gap-4">
-            <PartyBoard
-              parties={parties}
-              selectedId={selectedParty}
-              people={people}
-              busy={busy}
-              onSelect={selectParty}
-              onCreate={createParty}
-              onRename={renameParty}
-              onDelete={deletePartyById}
-              onRemoveMember={(id) => void mutateMembership(id, "remove")}
-              onOpen={setOpenId}
-            />
-            <PartyPanel state={party} partyName={selected?.name ?? null} onLlmResult={refreshLlm} />
+            <DragOverlay dropAnimation={null}>
+              {dragged ? (
+                <div
+                  className={`rotate-2 drop-shadow-[0_10px_0_rgba(0,0,0,0.45)] ${draggedSize === "sm" ? "w-[76px]" : "w-[132px]"}`}
+                >
+                  <CardFace person={dragged} size={draggedSize} dragging />
+                </div>
+              ) : null}
+            </DragOverlay>
+          </DndContext>
+        ) : (
+          <div className="mt-4">
+            <GuildWar parties={parties} onOpenPerson={setOpenId} />
           </div>
-        </div>
+        )}
       </div>
 
       {toast ? (
@@ -466,16 +488,6 @@ export function App() {
         </p>
       ) : null}
 
-      <DragOverlay dropAnimation={null}>
-        {dragged ? (
-          <div
-            className={`rotate-2 drop-shadow-[0_10px_0_rgba(0,0,0,0.45)] ${draggedSize === "sm" ? "w-[76px]" : "w-[132px]"}`}
-          >
-            <CardFace person={dragged} size={draggedSize} dragging />
-          </div>
-        ) : null}
-      </DragOverlay>
-
       {open ? (
         <CharacterSheet
           person={open}
@@ -485,7 +497,36 @@ export function App() {
           onLlmResult={refreshLlm}
         />
       ) : null}
-    </DndContext>
+    </>
+  );
+}
+
+function MainTabs({
+  view,
+  onChange,
+}: {
+  view: "roster" | "guildwar";
+  onChange: (v: "roster" | "guildwar") => void;
+}) {
+  const tabs: { id: "roster" | "guildwar"; label: string }[] = [
+    { id: "roster", label: "ROSTER" },
+    { id: "guildwar", label: "⚔ GUILD WAR" },
+  ];
+  return (
+    <div role="tablist" aria-label="มุมมองหลัก" className="mt-4 flex flex-wrap gap-1.5">
+      {tabs.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          role="tab"
+          aria-selected={view === t.id}
+          onClick={() => onChange(t.id)}
+          className={`btn-pixel px-4 py-2 font-[family-name:var(--font-ui)] text-[13px] tracking-widest ${view === t.id ? "btn-gold" : ""}`}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
   );
 }
 

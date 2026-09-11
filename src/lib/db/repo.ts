@@ -439,6 +439,17 @@ export function partyHashOf(members: PersonRow[]): string {
     .slice(0, 32);
 }
 
+/**
+ * Sorted so that which party got dragged to the left slot vs the right one never
+ * matters: the same two guilds always land on the same cache row.
+ */
+export function allianceHashOf(partyHashA: string, partyHashB: string): string {
+  return createHash("sha256")
+    .update([partyHashA, partyHashB].sort().join("|"))
+    .digest("hex")
+    .slice(0, 32);
+}
+
 export interface Profile {
   /** Characters this user added to the shared roster. */
   characters_added: number;
@@ -490,5 +501,18 @@ export function getCachedBrief(hash: string): { model: string; json: string } | 
 export function putCachedBrief(hash: string, model: string, json: string): void {
   db()
     .prepare(`INSERT OR REPLACE INTO party_briefs (party_hash,model,json,created_at) VALUES (?,?,?,?)`)
+    .run(hash, model, json, now());
+}
+
+export function getCachedAllianceBrief(hash: string): { model: string; json: string } | null {
+  const row = db().prepare(`SELECT model,json FROM alliance_briefs WHERE alliance_hash = ?`).get(hash) as
+    | { model: string; json: string }
+    | undefined;
+  return row ?? null;
+}
+
+export function putCachedAllianceBrief(hash: string, model: string, json: string): void {
+  db()
+    .prepare(`INSERT OR REPLACE INTO alliance_briefs (alliance_hash,model,json,created_at) VALUES (?,?,?,?)`)
     .run(hash, model, json, now());
 }

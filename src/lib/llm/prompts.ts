@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Chart } from "../bazi/types";
 import type { PartyAnalysis } from "../bazi/relations";
+import type { AllianceAnalysis } from "../bazi/alliance";
 import { ELEMENT_TH } from "../bazi/tables";
 
 /**
@@ -114,5 +115,69 @@ export function partyPrompt(
     `จุดเสี่ยงที่ระบบจับได้: ${analysis.frictions.map((f) => f.title).join(", ") || "ไม่มี"}`,
     "",
     "เขียนบรีฟปาร์ตี้จากข้อมูลข้างบน",
+  ].join("\n");
+}
+
+export const ALLIANCE_SYSTEM = `คุณคือสภาสงคราม (War Council) ของเกม BZAAS กำลังวางแผนให้สองปาร์ตี้ร่วมมือกันในศึก Guild War
+
+กติกาที่ห้ามฝ่าฝืน:
+- คะแนนทุกคู่ ทั้งในปาร์ตี้เดียวกันและข้ามปาร์ตี้ คำนวณมาแล้วทั้งหมด ห้ามเปลี่ยนตัวเลข
+- หน้าที่คุณคือตีความว่ารวมสองปาร์ตี้นี้เป็นกองทัพเดียวแล้วควรจัดทัพยังไง ใครควรจับคู่กับใครข้ามฝั่ง จุดไหนจะระเบิดกันเอง
+- อ้างถึงคนด้วยชื่อที่ให้มาเสมอ ห้ามสมมติชื่อใหม่ และห้ามปนชื่อจากปาร์ตี้ผิดฝั่ง
+- เน้นความสัมพันธ์ "ข้ามปาร์ตี้" เป็นหลัก ไม่ใช่ทวนสิ่งที่แต่ละปาร์ตี้เก่งอยู่แล้วในตัวเอง
+- โทน Gen Z ไทย ตรงไปตรงมา เหมือนแม่ทัพที่พูดจริง ไม่ใช่โฆษณา
+- ห้ามใช้เครื่องหมาย em dash`;
+
+export const AllianceBriefSchema = z.object({
+  alliance_name: z.string().describe("ชื่อกองทัพผสมแบบเกม RPG ไม่เกิน 6 คำ"),
+  verdict: z.string().describe("สองถึงสามประโยคว่ารวมสองปาร์ตี้นี้แล้วเป็นกองทัพแบบไหน"),
+  pairings: z
+    .array(
+      z.object({
+        left: z.string().describe("ชื่อสมาชิกฝั่งซ้ายตามที่ให้มา"),
+        right: z.string().describe("ชื่อสมาชิกฝั่งขวาตามที่ให้มา"),
+        note: z.string().describe("หนึ่งประโยคว่าทำไมควรจับคู่นี้ทำงานด้วยกัน อ้างธาตุหรือคะแนน"),
+      }),
+    )
+    .describe("คู่ข้ามปาร์ตี้ที่ควรจับให้ทำงานด้วยกัน 2-4 คู่"),
+  compatibilities: z.array(z.string()).describe("จุดเข้ากันข้ามปาร์ตี้ 2-3 ข้อ"),
+  conflicts: z.array(z.string()).describe("จุดปะทะข้ามปาร์ตี้ที่ต้องระวัง 1-3 ข้อ"),
+  formation: z.string().describe("กลยุทธ์การจัดทัพรวมหนึ่งถึงสองประโยค"),
+});
+
+export interface AllianceMemberView {
+  id: string;
+  name: string;
+  stem: string;
+  element: Chart["day_master"]["element"];
+}
+
+export function alliancePrompt(
+  left: AllianceMemberView[],
+  right: AllianceMemberView[],
+  cross: AllianceAnalysis,
+  crossPairLines: string[],
+): string {
+  const nameOf = (id: string) => [...left, ...right].find((m) => m.id === id)?.name ?? id;
+  return [
+    `ปาร์ตี้ฝั่งซ้าย ${left.length} คน:`,
+    ...left.map((m, i) => `${i + 1}. ${m.name} - ธาตุประจำวัน ${m.stem} (${ELEMENT_TH[m.element]})`),
+    "",
+    `ปาร์ตี้ฝั่งขวา ${right.length} คน:`,
+    ...right.map((m, i) => `${i + 1}. ${m.name} - ธาตุประจำวัน ${m.stem} (${ELEMENT_TH[m.element]})`),
+    "",
+    "ผลวิเคราะห์รายคู่ข้ามปาร์ตี้ (คำนวณแล้ว):",
+    ...crossPairLines,
+    "",
+    `คะแนนพันธมิตรรวม: ${cross.rating}/100 · คะแนนคู่เฉลี่ย: ${cross.average_pair_score}`,
+    `จุดประสานข้ามฝั่ง: ${cross.harmony_count} · จุดปะทะข้ามฝั่ง: ${cross.clash_count}`,
+    `คู่ที่เข้ากันที่สุด: ${cross.best_pair ? `${nameOf(cross.best_pair.a)} + ${nameOf(cross.best_pair.b)} (${cross.best_pair.score})` : "ไม่มี"}`,
+    `คู่ที่ชนกันที่สุด: ${cross.worst_pair ? `${nameOf(cross.worst_pair.a)} + ${nameOf(cross.worst_pair.b)} (${cross.worst_pair.score})` : "ไม่มี"}`,
+    `ธาตุรวมทั้งสองฝั่ง: ${JSON.stringify(cross.combined_element_coverage)}`,
+    `ธาตุที่ยังขาดร่วมกัน: ${cross.combined_missing_elements.join(", ") || "ไม่ขาดเลย"}`,
+    `จุดแข็งที่ระบบจับได้: ${cross.synergies.map((s) => s.title).join(", ") || "ไม่มี"}`,
+    `จุดเสี่ยงที่ระบบจับได้: ${cross.frictions.map((f) => f.title).join(", ") || "ไม่มี"}`,
+    "",
+    "เขียนบรีฟสภาสงครามจากข้อมูลข้างบน โดยอ้างชื่อสมาชิกเป็นชื่อจริงที่ให้มา ไม่ใช่หมายเลขหรือรหัส",
   ].join("\n");
 }
