@@ -2,12 +2,15 @@
 
 import { Handshake, Lightning, MagicWand, Sparkle, Sword } from "@phosphor-icons/react";
 import { Window } from "./Window";
-import { spriteUrl, CLASS_BY_STEM } from "@/lib/bazi/sprites";
+import { PairScoreCard, Portrait, scoreColor } from "./PairScoreCard";
+import { VibeBadge } from "./CategoryIcon";
+import { spriteUrl } from "@/lib/bazi/sprites";
 import { ELEMENT_GLYPH, ELEMENT_HEX, ELEMENT_LABEL } from "@/lib/ui";
 import { WUXING } from "@/lib/bazi/tables";
 import type { PairCompat, PartyAnalysis } from "@/lib/bazi/relations";
 import type { AllianceAnalysis } from "@/lib/bazi/alliance";
 import type { Element } from "@/lib/bazi/types";
+import type { RelationshipVibe } from "@/lib/vibes";
 
 export interface AllianceMember {
   id: string;
@@ -37,13 +40,17 @@ export interface AllianceBrief {
   pairings: { left: string; right: string; note: string }[];
   compatibilities: string[];
   conflicts: string[];
+  chemistry: { left: string; right: string; vibe: RelationshipVibe; note: string }[];
   formation: string;
 }
 
-function scoreColor(score: number): string {
-  if (score >= 72) return "#35c47a";
-  if (score >= 55) return "#f2b83f";
-  return "#f04a35";
+/** A brief names people by string; find their side's sprite data back by name,
+ *  loosely, in case the model paraphrases a name slightly. */
+function findAllianceMember(members: AllianceMember[], name: string): AllianceMember | undefined {
+  return (
+    members.find((m) => m.name === name) ??
+    members.find((m) => m.name.toLowerCase().includes(name.toLowerCase()) || name.toLowerCase().includes(m.name.toLowerCase()))
+  );
 }
 
 function yFor(i: number, count: number, top: number, bottom: number): number {
@@ -307,8 +314,6 @@ export function BattleField({
   onGenerateBrief: () => void;
 }) {
   const { left, right, cross } = data;
-  const nameOf = (id: string) =>
-    left.members.find((m) => m.id === id)?.name ?? right.members.find((m) => m.id === id)?.name ?? id;
 
   return (
     <div className="flex flex-col gap-3">
@@ -340,27 +345,26 @@ export function BattleField({
                   .sort((a, b) => b.score - a.score)
                   .map((p) => {
                     const detail = data.cross_pair_detail[`${p.a}:${p.b}`];
+                    const memberA = left.members.find((m) => m.id === p.a)!;
+                    const memberB = right.members.find((m) => m.id === p.b)!;
                     const isBest = cross.best_pair && p.a === cross.best_pair.a && p.b === cross.best_pair.b;
                     const isWorst = cross.worst_pair && p.a === cross.worst_pair.a && p.b === cross.worst_pair.b;
                     return (
-                      <li key={`${p.a}-${p.b}`} className="win px-2 py-1.5">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="truncate text-[14px]">
-                            {nameOf(p.a)}
-                            <span className="text-ink-dim"> + </span>
-                            {nameOf(p.b)}
-                          </span>
-                          <span className="shrink-0 font-[family-name:var(--font-ui)] text-[14px]" style={{ color: scoreColor(p.score) }}>
-                            {p.score}
-                          </span>
-                        </div>
-                        <p className="m-0 mt-1 text-[13px] leading-snug text-ink-dim">{detail?.headline}</p>
-                        {isBest ? (
-                          <p className="m-0 mt-0.5 font-[family-name:var(--font-ui)] text-[10px] text-wood">✦ BEST COMBO</p>
-                        ) : isWorst ? (
-                          <p className="m-0 mt-0.5 font-[family-name:var(--font-ui)] text-[10px] text-fire">⚡ AVOID PAIRING</p>
-                        ) : null}
-                      </li>
+                      <PairScoreCard
+                        key={`${p.a}-${p.b}`}
+                        a={memberA}
+                        b={memberB}
+                        score={p.score}
+                        headline={detail?.headline}
+                        interactions={detail?.interactions}
+                        tag={
+                          isBest
+                            ? { label: "BEST COMBO", tone: "good" }
+                            : isWorst
+                              ? { label: "AVOID PAIRING", tone: "bad" }
+                              : null
+                        }
+                      />
                     );
                   })}
               </ul>
@@ -438,16 +442,26 @@ export function BattleField({
 
                 {brief.pairings.length > 0 ? (
                   <ul className="m-0 grid list-none gap-1.5 p-0 md:grid-cols-2">
-                    {brief.pairings.map((p, i) => (
-                      <li key={i} className="win px-2 py-1.5">
-                        <p className="m-0 text-[14px]">
-                          <span className="text-gold">{p.left}</span>
-                          <span className="text-ink-dim"> × </span>
-                          <span className="text-gold">{p.right}</span>
-                        </p>
-                        <p className="m-0 mt-0.5 text-[13px] leading-snug text-ink-dim">{p.note}</p>
-                      </li>
-                    ))}
+                    {brief.pairings.map((p, i) => {
+                      const a = findAllianceMember(left.members, p.left);
+                      const b = findAllianceMember(right.members, p.right);
+                      return (
+                        <li key={i} className="win flex items-start gap-2 px-2 py-1.5">
+                          <div className="flex shrink-0 items-center gap-1">
+                            {a ? <Portrait member={a} /> : null}
+                            {b ? <Portrait member={b} mirrored /> : null}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="m-0 text-[14px]">
+                              <span className="text-gold">{p.left}</span>
+                              <span className="text-ink-dim"> × </span>
+                              <span className="text-gold">{p.right}</span>
+                            </p>
+                            <p className="m-0 mt-0.5 text-[13px] leading-snug text-ink-dim">{p.note}</p>
+                          </div>
+                        </li>
+                      );
+                    })}
                   </ul>
                 ) : null}
 
@@ -475,6 +489,33 @@ export function BattleField({
                     </ul>
                   )}
                 </div>
+
+                {brief.chemistry?.length > 0 ? (
+                  <div className="win-sunken p-2.5">
+                    <h4 className="m-0 mb-2 font-[family-name:var(--font-ui)] text-[11px] tracking-widest text-ink-dim">
+                      เคมีนอกเรื่องงานข้ามกิลด์
+                    </h4>
+                    <ul className="m-0 grid list-none gap-1.5 p-0 sm:grid-cols-2">
+                      {brief.chemistry.map((c, i) => {
+                        const a = findAllianceMember(left.members, c.left);
+                        const b = findAllianceMember(right.members, c.right);
+                        return (
+                          <li key={i} className="win flex items-start gap-2 px-2 py-1.5">
+                            <div className="flex shrink-0 items-center gap-1">
+                              {a ? <Portrait member={a} /> : null}
+                              {b ? <Portrait member={b} mirrored /> : null}
+                            </div>
+                            <div className="min-w-0">
+                              <VibeBadge vibe={c.vibe} />
+                              <p className="m-0 mt-1 text-[13px] leading-snug text-ink-dim">{c.note}</p>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ) : null}
+
                 <p className="m-0 text-[14px] leading-relaxed text-ink-dim">กลยุทธ์: {brief.formation}</p>
               </div>
             ) : (

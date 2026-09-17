@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { analyzePartyById, getCachedBrief, getPairCompat, getParty, putCachedBrief } from "@/lib/db/repo";
 import { isDenied, requireUser } from "@/lib/auth/guard";
-import { anthropic, MODELS, noteFailure } from "@/lib/llm/client";
+import { anthropic, HEAVY_TIMEOUT_MS, MODELS, noteFailure } from "@/lib/llm/client";
 import { PARTY_SYSTEM, PartyBriefSchema, partyPrompt } from "@/lib/llm/prompts";
 
 export const dynamic = "force-dynamic";
@@ -48,23 +48,26 @@ export async function POST(req: Request) {
   });
 
   try {
-    const response = await client.messages.parse({
-      model: MODELS.party,
-      max_tokens: 8000,
-      system: PARTY_SYSTEM,
-      thinking: { type: "adaptive" },
-      output_config: { effort: "high", format: zodOutputFormat(PartyBriefSchema) },
-      messages: [
-        {
-          role: "user",
-          content: partyPrompt(
-            members.map((m) => ({ name: m.name, chart: m.chart })),
-            analysis,
-            pairLines,
-          ),
-        },
-      ],
-    });
+    const response = await client.messages.parse(
+      {
+        model: MODELS.party,
+        max_tokens: 8000,
+        system: PARTY_SYSTEM,
+        thinking: { type: "adaptive" },
+        output_config: { effort: "high", format: zodOutputFormat(PartyBriefSchema) },
+        messages: [
+          {
+            role: "user",
+            content: partyPrompt(
+              members.map((m) => ({ name: m.name, chart: m.chart })),
+              analysis,
+              pairLines,
+            ),
+          },
+        ],
+      },
+      { timeout: HEAVY_TIMEOUT_MS },
+    );
 
     const brief = response.parsed_output;
     if (!brief) throw new Error("model returned no structured output");

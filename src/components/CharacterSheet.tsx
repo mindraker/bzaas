@@ -9,11 +9,13 @@ import { ElementBars } from "./ElementBars";
 import { PillarGrid } from "./PillarGrid";
 import { LuckTimeline } from "./LuckTimeline";
 import { LifeAspects } from "./LifeAspects";
+import { SectionIcon, READING_SECTION_META } from "./CategoryIcon";
 import { spriteUrl, CLASS_BY_STEM, TRAITS_BY_STEM } from "@/lib/bazi/sprites";
 import { ELEMENT_GLYPH, ELEMENT_HEX, ELEMENT_LABEL, type PersonView } from "@/lib/ui";
 import { ELEMENT_TH, TEN_GOD_TH } from "@/lib/bazi/tables";
 import type { Reading } from "@/lib/bazi/reading";
 import type { PillarKey } from "@/lib/bazi/types";
+import type { ReadingSectionId } from "@/lib/vibes";
 
 /** Traditional reading order: Hour, Day, Month, Year, Day Master second from left. */
 const PILLAR_ORDER: { key: PillarKey; caption: string }[] = [
@@ -357,9 +359,17 @@ export function CharacterSheet({
                     <div className="flex flex-col gap-2">
                       <p className="m-0 text-[15px] font-semibold text-gold">{reading.archetype}</p>
                       <div className="lg:columns-2 lg:gap-2 [&>details]:mb-2 [&>details]:break-inside-avoid">
-                        {reading.sections.map((s) => (
-                          <details key={s.id} className="win px-2.5 py-2" open={s.id === "core"}>
-                            <summary className="cursor-pointer list-none font-[family-name:var(--font-ui)] text-[12px] font-semibold tracking-[0.14em] text-ink-dim">
+                        {reading.sections.map((s) => {
+                          const meta = READING_SECTION_META[s.id as ReadingSectionId];
+                          return (
+                          <details
+                            key={s.id}
+                            className="win px-2.5 py-2"
+                            open={s.id === "core"}
+                            style={meta ? { borderLeft: `3px solid ${meta.color}` } : undefined}
+                          >
+                            <summary className="flex cursor-pointer list-none items-center gap-1.5 font-[family-name:var(--font-ui)] text-[12px] font-semibold tracking-[0.14em] text-ink-dim">
+                              <SectionIcon id={s.id} />
                               {s.label.toUpperCase()}
                             </summary>
                             <p className="m-0 mt-2 text-[15px] leading-relaxed">{s.hook}</p>
@@ -369,7 +379,8 @@ export function CharacterSheet({
                               <p className="m-0 mt-1 text-[14px] leading-relaxed text-gold">{s.caveat}</p>
                             ) : null}
                           </details>
-                        ))}
+                          );
+                        })}
                       </div>
                       <p className="m-0 text-[13px] leading-relaxed text-ink-dim">
                         {reading.disclaimer}

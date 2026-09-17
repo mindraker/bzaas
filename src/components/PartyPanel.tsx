@@ -4,10 +4,13 @@ import { useEffect, useState } from "react";
 import { Sparkle } from "@phosphor-icons/react";
 import { Window } from "./Window";
 import { RelationGraph, type GraphNode } from "./RelationGraph";
+import { PairScoreCard, Portrait, scoreColor } from "./PairScoreCard";
+import { VibeBadge } from "./CategoryIcon";
 import { ELEMENT_GLYPH, ELEMENT_HEX, ELEMENT_LABEL } from "@/lib/ui";
 import { WUXING } from "@/lib/bazi/tables";
 import type { PairCompat, PartyAnalysis } from "@/lib/bazi/relations";
 import type { Element } from "@/lib/bazi/types";
+import type { RelationshipVibe } from "@/lib/vibes";
 
 export interface PartyBrief {
   title: string;
@@ -15,7 +18,18 @@ export interface PartyBrief {
   roles: { person: string; role: string; why: string }[];
   synergy_notes: string[];
   watch_outs: string[];
+  chemistry: { people: string[]; vibe: RelationshipVibe; note: string }[];
   next_pick: string;
+}
+
+/** Briefs name people by string; the board already has their sprite data, so this
+ *  turns a name back into a portrait-able member. Falls back to a loose match in
+ *  case the model paraphrases a name slightly. */
+function findMember(members: GraphNode[], name: string): GraphNode | undefined {
+  return (
+    members.find((m) => m.name === name) ??
+    members.find((m) => m.name.toLowerCase().includes(name.toLowerCase()) || name.toLowerCase().includes(m.name.toLowerCase()))
+  );
 }
 
 export interface PartyState {
@@ -24,12 +38,6 @@ export interface PartyState {
   analysis: PartyAnalysis;
   pair_detail: Record<string, PairCompat>;
   party_hash: string;
-}
-
-function scoreColor(score: number): string {
-  if (score >= 72) return "#35c47a";
-  if (score >= 55) return "#f2b83f";
-  return "#f04a35";
 }
 
 /**
@@ -137,37 +145,33 @@ export function PartyPanel({
                 PAIR SCORES
               </h3>
               <ul className="m-0 grid list-none gap-1.5 p-0 sm:grid-cols-2">
-                {analysis.pairs.map((p) => {
-                  const a = members.find((m) => m.id === p.a)!;
-                  const b = members.find((m) => m.id === p.b)!;
-                  const detail = pair_detail[`${p.a}:${p.b}`];
-                  const clashes = detail?.interactions.filter((i) => i.kind === "clash").length ?? 0;
-                  const harmonies =
-                    detail?.interactions.filter((i) => i.kind !== "clash").length ?? 0;
-                  return (
-                    <li key={`${p.a}-${p.b}`} className="win px-2 py-1.5">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="truncate text-[14px]">
-                          <span style={{ color: ELEMENT_HEX[a.element] }}>{a.stem}</span> {a.name}
-                          <span className="text-ink-dim"> + </span>
-                          <span style={{ color: ELEMENT_HEX[b.element] }}>{b.stem}</span> {b.name}
-                        </span>
-                        <span
-                          className="shrink-0 font-[family-name:var(--font-ui)] text-[14px]"
-                          style={{ color: scoreColor(p.score) }}
-                        >
-                          {p.score}
-                        </span>
-                      </div>
-                      <p className="m-0 mt-1 text-[13px] leading-snug text-ink-dim">
-                        {detail?.headline}
-                      </p>
-                      <p className="m-0 mt-0.5 font-[family-name:var(--font-ui)] text-[11px] text-ink-dim">
-                        {harmonies} HARMONY · {clashes} CLASH
-                      </p>
-                    </li>
-                  );
-                })}
+                {(() => {
+                  const sorted = [...analysis.pairs].sort((x, y) => y.score - x.score);
+                  const best = sorted.length > 1 ? sorted[0] : null;
+                  const worst = sorted.length > 1 ? sorted[sorted.length - 1] : null;
+                  return sorted.map((p) => {
+                    const a = members.find((m) => m.id === p.a)!;
+                    const b = members.find((m) => m.id === p.b)!;
+                    const detail = pair_detail[`${p.a}:${p.b}`];
+                    const tag =
+                      best && p.a === best.a && p.b === best.b
+                        ? ({ label: "BEST MATCH", tone: "good" } as const)
+                        : worst && p.a === worst.a && p.b === worst.b
+                          ? ({ label: "WATCH OUT", tone: "bad" } as const)
+                          : null;
+                    return (
+                      <PairScoreCard
+                        key={`${p.a}-${p.b}`}
+                        a={a}
+                        b={b}
+                        score={p.score}
+                        headline={detail?.headline}
+                        interactions={detail?.interactions}
+                        tag={tag}
+                      />
+                    );
+                  });
+                })()}
               </ul>
             </div>
           </div>
@@ -269,16 +273,22 @@ export function PartyPanel({
                 </p>
                 <p className="m-0 max-w-[78ch] text-[15px] leading-relaxed">{brief.verdict}</p>
                 <ul className="m-0 grid list-none gap-1.5 p-0 md:grid-cols-2">
-                  {brief.roles.map((r) => (
-                    <li key={r.person} className="win px-2 py-1.5">
-                      <p className="m-0 text-[14px]">
-                        <span className="text-gold">{r.role}</span>
-                        <span className="text-ink-dim"> · </span>
-                        {r.person}
-                      </p>
-                      <p className="m-0 mt-0.5 text-[13px] leading-snug text-ink-dim">{r.why}</p>
-                    </li>
-                  ))}
+                  {brief.roles.map((r) => {
+                    const m = findMember(members, r.person);
+                    return (
+                      <li key={r.person} className="win flex items-start gap-2 px-2 py-1.5">
+                        {m ? <Portrait member={m} /> : null}
+                        <div className="min-w-0">
+                          <p className="m-0 text-[14px]">
+                            <span className="text-gold">{r.role}</span>
+                            <span className="text-ink-dim"> · </span>
+                            {r.person}
+                          </p>
+                          <p className="m-0 mt-0.5 text-[13px] leading-snug text-ink-dim">{r.why}</p>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
                 <div className="grid gap-2 md:grid-cols-2">
                   {brief.synergy_notes.length > 0 && (
@@ -302,6 +312,33 @@ export function PartyPanel({
                     </ul>
                   )}
                 </div>
+
+                {brief.chemistry?.length > 0 ? (
+                  <div className="win-sunken p-2.5">
+                    <h4 className="m-0 mb-2 font-[family-name:var(--font-ui)] text-[11px] tracking-widest text-ink-dim">
+                      เคมีนอกเรื่องงาน
+                    </h4>
+                    <ul className="m-0 grid list-none gap-1.5 p-0 sm:grid-cols-2">
+                      {brief.chemistry.map((c, i) => {
+                        const a = findMember(members, c.people[0]);
+                        const b = findMember(members, c.people[1]);
+                        return (
+                          <li key={i} className="win flex items-start gap-2 px-2 py-1.5">
+                            <div className="flex shrink-0 items-center gap-1">
+                              {a ? <Portrait member={a} /> : null}
+                              {b ? <Portrait member={b} mirrored /> : null}
+                            </div>
+                            <div className="min-w-0">
+                              <VibeBadge vibe={c.vibe} />
+                              <p className="m-0 mt-1 text-[13px] leading-snug text-ink-dim">{c.note}</p>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ) : null}
+
                 <p className="m-0 text-[14px] leading-relaxed text-ink-dim">
                   ควรเติมต่อ: {brief.next_pick}
                 </p>

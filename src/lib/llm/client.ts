@@ -20,6 +20,15 @@ export const BASE_URL = process.env.ANTHROPIC_BASE_URL?.trim() || undefined;
 const TIMEOUT_MS = Number(process.env.BZAAS_LLM_TIMEOUT_MS ?? 120_000);
 const MAX_RETRIES = Number(process.env.BZAAS_LLM_MAX_RETRIES ?? 2);
 
+/**
+ * The party and alliance briefs run Opus 5 with high-effort adaptive thinking over
+ * a full pair matrix (up to 36 cross-pairs for two full guilds), so generation time
+ * swings a lot from one request to the next. The default timeout above is sized for
+ * the much lighter per-person reading and is too tight for these, which is what
+ * turns "slow" into an intermittent "AI can't be reached" for the exact same feature.
+ */
+export const HEAVY_TIMEOUT_MS = Number(process.env.BZAAS_LLM_HEAVY_TIMEOUT_MS ?? 300_000);
+
 let client: Anthropic | null | undefined;
 /**
  * A credential can resolve and still be rejected: a Claude Code subscription OAuth

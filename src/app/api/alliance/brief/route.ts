@@ -3,7 +3,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { getCachedAllianceBrief, getParty, putCachedAllianceBrief } from "@/lib/db/repo";
 import { alliancePayload } from "@/lib/alliance-payload";
 import { isDenied, requireUser } from "@/lib/auth/guard";
-import { anthropic, MODELS, noteFailure } from "@/lib/llm/client";
+import { anthropic, HEAVY_TIMEOUT_MS, MODELS, noteFailure } from "@/lib/llm/client";
 import { ALLIANCE_SYSTEM, AllianceBriefSchema, alliancePrompt } from "@/lib/llm/prompts";
 
 export const dynamic = "force-dynamic";
@@ -48,19 +48,22 @@ export async function POST(req: Request) {
   });
 
   try {
-    const response = await client.messages.parse({
-      model: MODELS.party,
-      max_tokens: 8000,
-      system: ALLIANCE_SYSTEM,
-      thinking: { type: "adaptive" },
-      output_config: { effort: "high", format: zodOutputFormat(AllianceBriefSchema) },
-      messages: [
-        {
-          role: "user",
-          content: alliancePrompt(payload.left.members, payload.right.members, payload.cross, crossPairLines),
-        },
-      ],
-    });
+    const response = await client.messages.parse(
+      {
+        model: MODELS.party,
+        max_tokens: 8000,
+        system: ALLIANCE_SYSTEM,
+        thinking: { type: "adaptive" },
+        output_config: { effort: "high", format: zodOutputFormat(AllianceBriefSchema) },
+        messages: [
+          {
+            role: "user",
+            content: alliancePrompt(payload.left.members, payload.right.members, payload.cross, crossPairLines),
+          },
+        ],
+      },
+      { timeout: HEAVY_TIMEOUT_MS },
+    );
 
     const brief = response.parsed_output;
     if (!brief) throw new Error("model returned no structured output");

@@ -131,7 +131,10 @@ export function DraggableCard({
       style={{
         transform: CSS.Translate.toString(transform),
         opacity: isDragging ? 0.35 : 1,
-        touchAction: "none",
+        // "none" would stop the browser from ever starting a scroll gesture on a
+        // card's first touch; "manipulation" lets swipes scroll normally and only
+        // TouchSensor's press-and-hold constraint promotes a touch into a drag.
+        touchAction: "manipulation",
       }}
       className="group relative"
     >

@@ -72,6 +72,16 @@ export function buildReading(chart: Chart, name: string): Reading {
     meaning: `เวลาต้องตัดสินใจเร็ว ๆ ${who} จะกลับไปใช้โหมด${ELEMENT_TH[dm.element]}เสมอ รู้ตัวไว้จะได้เลือกงานที่ไม่ต้องฝืน`,
   });
 
+  const partner = chart.life.partner;
+  const family = chart.life.family;
+  sections.push({
+    id: "relationships",
+    label: "เคมีนอกเรื่องงาน",
+    hook: `นอกจากเรื่องงาน ${who} มีจังหวะความสัมพันธ์แบบนี้ 💞`,
+    fact: `${partner.label}: ${partner.verdict} · ${family.label}: ${family.verdict}`,
+    meaning: `${partner.detail} ${family.detail}`,
+  });
+
   const wealthCount = chart.element_count[chart.wealth_element];
   sections.push({
     id: "money",

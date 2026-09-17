@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   DndContext,
   DragOverlay,
-  PointerSensor,
+  MouseSensor,
+  TouchSensor,
   KeyboardSensor,
   useSensor,
   useSensors,
@@ -50,8 +51,11 @@ export function App() {
   const [rosterClass, setRosterClass] = useState("all");
   const [view, setView] = useState<"roster" | "guildwar">("roster");
 
+  // Mouse drags start after a small move; touch drags need a short press-and-hold
+  // first so a normal swipe still scrolls the roster instead of starting a drag.
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 8 } }),
     useSensor(KeyboardSensor),
   );
 
