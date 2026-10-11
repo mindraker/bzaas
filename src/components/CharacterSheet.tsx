@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { X, Sparkle, Trash } from "@phosphor-icons/react";
 import { Window } from "./Window";
 import { SpiderChart } from "./SpiderChart";
@@ -10,10 +10,12 @@ import { PillarGrid } from "./PillarGrid";
 import { LuckTimeline } from "./LuckTimeline";
 import { LifeAspects } from "./LifeAspects";
 import { SectionIcon, READING_SECTION_META } from "./CategoryIcon";
+import { PairScoreCard, type PairScoreMember } from "./PairScoreCard";
 import { spriteUrl, CLASS_BY_STEM, TRAITS_BY_STEM } from "@/lib/bazi/sprites";
 import { ELEMENT_GLYPH, ELEMENT_HEX, ELEMENT_LABEL, type PersonView } from "@/lib/ui";
 import { ELEMENT_TH, TEN_GOD_TH } from "@/lib/bazi/tables";
 import type { Reading } from "@/lib/bazi/reading";
+import type { MatchAnalysis } from "@/lib/bazi/match";
 import type { PillarKey } from "@/lib/bazi/types";
 import type { ReadingSectionId } from "@/lib/vibes";
 
@@ -25,25 +27,34 @@ const PILLAR_ORDER: { key: PillarKey; caption: string }[] = [
   { key: "year", caption: "ปีเกิด" },
 ];
 
-type Tab = "chart" | "timeline" | "life" | "reading";
+type Tab = "chart" | "timeline" | "life" | "reading" | "match";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "chart", label: "ผังปาจื่อ" },
   { id: "timeline", label: "ไทม์ไลน์" },
   { id: "life", label: "ชีวิตด้านอื่น" },
   { id: "reading", label: "คำอ่าน" },
+  { id: "match", label: "คู่ที่เข้ากัน" },
 ];
 
-const TAB_IDS = new Set<string>(["chart", "timeline", "life", "reading"]);
+const TAB_IDS = new Set<string>(["chart", "timeline", "life", "reading", "match"]);
+
+function toMember(p: PersonView): PairScoreMember {
+  return { id: p.id, name: p.name, stem: p.chart.day_master.zh, element: p.chart.day_master.element };
+}
 
 export function CharacterSheet({
   person,
+  roster,
   onClose,
   onDelete,
   canDelete,
   onLlmResult,
 }: {
   person: PersonView;
+  /** The whole shared roster, so compatibility can be ranked without a second
+   *  round-trip for names/sprites once the scores come back. */
+  roster: PersonView[];
   onClose: () => void;
   onDelete: (id: string) => void;
   /** The roster is shared; only the account that added a character may remove it. */
@@ -54,6 +65,10 @@ export function CharacterSheet({
   const [enriching, setEnriching] = useState(false);
   const [llmNote, setLlmNote] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("chart");
+  const [matches, setMatches] = useState<MatchAnalysis | null>(null);
+
+  const rosterById = useMemo(() => new Map(roster.map((p) => [p.id, p])), [roster]);
+  const selfMember = useMemo(() => toMember(person), [person]);
 
   const chart = person.chart;
   const dm = chart.day_master;
@@ -65,6 +80,7 @@ export function CharacterSheet({
     let alive = true;
     setReading(null);
     setLlmNote(null);
+    setMatches(null);
     // A shared link can point at a specific tab, so honour it before defaulting.
     const wanted = new URLSearchParams(window.location.search).get("tab");
     setTab(wanted && TAB_IDS.has(wanted) ? (wanted as Tab) : "chart");
@@ -76,6 +92,20 @@ export function CharacterSheet({
       alive = false;
     };
   }, [person.id]);
+
+  // Compatibility scoring costs a request, so it is fetched only once the
+  // player actually opens that tab, not eagerly alongside the chart.
+  useEffect(() => {
+    if (tab !== "match" || matches !== null) return;
+    let alive = true;
+    fetch(`/api/people/${person.id}/matches`)
+      .then((r) => r.json())
+      .then((d) => alive && setMatches(d.matches))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [tab, person.id, matches]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -389,9 +419,112 @@ export function CharacterSheet({
                   )}
                 </div>
               ) : null}
+
+              {tab === "match" ? (
+                <MatchPanel
+                  self={selfMember}
+                  matches={matches}
+                  rosterSize={roster.length}
+                  rosterById={rosterById}
+                />
+              ) : null}
             </div>
           </div>
         </Window>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Suggests who in the shared roster this person would work best with and who
+ * they'd have the best chemistry with - two different readings of the same
+ * underlying pair-compatibility score, not two separate models.
+ */
+function MatchPanel({
+  self,
+  matches,
+  rosterSize,
+  rosterById,
+}: {
+  self: PairScoreMember;
+  matches: MatchAnalysis | null;
+  rosterSize: number;
+  rosterById: Map<string, PersonView>;
+}) {
+  if (rosterSize <= 1) {
+    return (
+      <div className="win-sunken p-2">
+        <p className="m-0 text-[14px] text-ink-dim">
+          รอสเตอร์มีตัวละครนี้อยู่คนเดียว ต้องมีคนอื่นก่อนถึงจะหาคู่ที่เข้ากันได้
+        </p>
+      </div>
+    );
+  }
+
+  if (matches === null) {
+    return (
+      <div className="flex flex-col gap-2" aria-busy="true">
+        {[0, 1].map((i) => (
+          <div key={i} className="win h-20 opacity-40" />
+        ))}
+      </div>
+    );
+  }
+
+  const highlights: { title: string; cand: typeof matches.best_overall; score: number; reason: string }[] = [
+    matches.best_work
+      ? { title: "เพื่อนร่วมงานที่เข้าขาที่สุด", cand: matches.best_work, score: matches.best_work.work_score, reason: matches.best_work.work_reason }
+      : null,
+    matches.best_relationship
+      ? {
+          title: "คู่ที่เคมีเข้ากันที่สุด",
+          cand: matches.best_relationship,
+          score: matches.best_relationship.relationship_score,
+          reason: matches.best_relationship.relationship_reason,
+        }
+      : null,
+  ].filter((h): h is NonNullable<typeof h> => h !== null);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        {highlights.map(({ title, cand, score, reason }) => {
+          const other = cand && rosterById.get(cand.person_id);
+          if (!cand || !other) return null;
+          return (
+            <div key={title} className="flex flex-col gap-1.5">
+              <h4 className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-semibold tracking-[0.14em] text-ink-dim">
+                {title}
+              </h4>
+              <ul className="m-0 list-none p-0">
+                <PairScoreCard a={self} b={toMember(other)} score={score} headline={reason} />
+              </ul>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="win-sunken p-2">
+        <h3 className="m-0 mb-2 font-[family-name:var(--font-ui)] text-[13px] font-semibold tracking-[0.18em] text-ink-dim">
+          เทียบกับทั้งรอสเตอร์ · เรียงตามคะแนนรวม
+        </h3>
+        <ul className="m-0 grid list-none gap-1.5 p-0 sm:grid-cols-2">
+          {matches.ranked.map((c) => {
+            const other = rosterById.get(c.person_id);
+            if (!other) return null;
+            return (
+              <PairScoreCard
+                key={c.person_id}
+                a={self}
+                b={toMember(other)}
+                score={c.overall_score}
+                headline={c.headline}
+                tag={c.person_id === matches.best_overall?.person_id ? { label: "BEST MATCH", tone: "good" } : null}
+              />
+            );
+          })}
+        </ul>
       </div>
     </div>
   );

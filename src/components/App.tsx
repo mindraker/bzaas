@@ -495,6 +495,7 @@ export function App() {
       {open ? (
         <CharacterSheet
           person={open}
+          roster={people}
           onClose={() => setOpenId(null)}
           onDelete={removePerson}
           canDelete={open.created_by === me.id}

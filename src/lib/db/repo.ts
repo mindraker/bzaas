@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { db, now, ENGINE_VERSION } from ".";
 import { computeChart } from "../bazi/engine";
 import { computePairCompat, analyzeParty, type PairCompat, type PartyAnalysis } from "../bazi/relations";
+import { analyzeMatches, type MatchAnalysis } from "../bazi/match";
 import type { Chart, PersonInput } from "../bazi/types";
 
 export const PARTY_LIMIT = 6;
@@ -430,6 +431,25 @@ function byId(members: PersonRow[], id: string): PersonRow {
   const m = members.find((x) => x.id === id);
   if (!m) throw new Error(`member not found: ${id}`);
   return m;
+}
+
+/**
+ * Ranks the rest of the shared roster against one person for the "who's most
+ * compatible" feature on their character sheet. Reuses the same cached
+ * `pair_compat` lookups as party analysis, so this costs nothing extra once a
+ * pair has been scored anywhere else in the app.
+ */
+export function matchesForPerson(id: string): { person: PersonRow; analysis: MatchAnalysis } | null {
+  const person = getPerson(id);
+  if (!person) return null;
+  const others = listPeople().filter((p) => p.id !== id);
+  const all = [person, ...others];
+  const analysis = analyzeMatches(
+    { id: person.id, name: person.name, chart: person.chart },
+    others.map((o) => ({ id: o.id, name: o.name, chart: o.chart })),
+    (a, b) => getPairCompat(byId(all, a.id), byId(all, b.id)),
+  );
+  return { person, analysis };
 }
 
 export function partyHashOf(members: PersonRow[]): string {
